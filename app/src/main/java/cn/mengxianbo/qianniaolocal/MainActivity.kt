@@ -122,7 +122,7 @@ class MainActivity : AppCompatActivity() {
         content.addView(sectionTitle("实时预览", "自动识别摄像头独立镜头数量，并按通道自动填充画面；最多同时显示三路"))
         previewGrid = GridLayout(this).apply { columnCount = 2; rowCount = 2; setBackgroundColor(Color.BLACK) }
         repeat(3) { index ->
-            val view = PlayerView(this).apply { useController = true; setBackgroundColor(Color.BLACK) }
+            val view = PlayerView(this).apply { useController = true; setBackgroundColor(Color.BLACK); visibility = View.GONE }
             previewViews += view
             previewGrid.addView(view, GridLayout.LayoutParams().apply {
                 width = 0; height = dp(132)
@@ -131,13 +131,6 @@ class MainActivity : AppCompatActivity() {
                 setMargins(dp(2), dp(2), dp(2), dp(2))
             })
         }
-        previewGrid.addView(TextView(this).apply {
-            text = "备用画面"; gravity = Gravity.CENTER; setTextColor(Color.LTGRAY)
-            textSize = 12f; setBackgroundColor(Color.rgb(25, 32, 40))
-        }, GridLayout.LayoutParams().apply {
-            width = 0; height = dp(132); columnSpec = GridLayout.spec(1, 1, 1f)
-            rowSpec = GridLayout.spec(1); setMargins(dp(2), dp(2), dp(2), dp(2))
-        })
         content.addView(previewGrid, LinearLayout.LayoutParams(-1, -2).apply {
             topMargin = dp(8); bottomMargin = dp(18)
         })
@@ -359,6 +352,8 @@ class MainActivity : AppCompatActivity() {
                         previewPlayers[slot]?.release()
                         previewPlayers[slot] = null
                         previewViews[slot].player = null
+                        previewViews[slot].visibility = View.GONE
+                        previewChannelIndexes[slot] = 0
                     }
                 }
                 store.save(cameras)
@@ -479,6 +474,7 @@ class MainActivity : AppCompatActivity() {
             previewPlayers[slot]?.release()
             previewPlayers[slot] = null
             previewViews[slot].player = null
+            previewViews[slot].visibility = View.GONE
         }
         savePreviewBindings()
         Toast.makeText(this, "已自动分配 ${channels.size} 路画面", Toast.LENGTH_SHORT).show()
@@ -496,6 +492,7 @@ class MainActivity : AppCompatActivity() {
         val channel = channels[safeIndex]
         previewCameraIds[slot] = camera.id
         previewChannelIndexes[slot] = safeIndex
+        previewViews[slot].visibility = View.VISIBLE
         savePreviewBindings()
         previewPlayers[slot]?.release()
         previewPlayers[slot] = ExoPlayer.Builder(this).build().also { exo ->
