@@ -59,6 +59,9 @@ class MainActivity : AppCompatActivity() {
         }
         store = CameraStore(this)
         cameras += store.load()
+        previewCameraIds.clear()
+        previewCameraIds.addAll(store.loadPreviewSlots().take(3))
+        while (previewCameraIds.size < 3) previewCameraIds.add(null)
         buildUi()
         renderCameras()
     }
@@ -185,8 +188,8 @@ class MainActivity : AppCompatActivity() {
             setDesiredBarcodeFormats(ScanOptions.QR_CODE)
             setPrompt("请扫描摄像头机身二维码")
             setBeepEnabled(false)
-            setOrientationLocked(false)
-            setCaptureActivity(CaptureActivity::class.java)
+            setOrientationLocked(true)
+            setCaptureActivity(PortraitCaptureActivity::class.java)
         }
         qrLauncher.launch(options)
     }
