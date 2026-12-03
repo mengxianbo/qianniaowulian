@@ -13,27 +13,53 @@ import javax.xml.parsers.DocumentBuilderFactory
 
 /** Standards-based ONVIF Media1 client using WS-Security UsernameToken PasswordDigest. */
 object OnvifClient {
-    data class StreamInfo(val rtspUri: String, val profileToken: String)
+    data class StreamInfo(
+        val rtspUri: String,
+        val profileToken: String,
+        val sourceToken: String
+    )
 
-    fun getStreamUri(deviceServiceUrl: String, username: String, password: String): StreamInfo {
+    private data class ProfileInfo(val token: String, val sourceToken: String)
+
+    fun getStreamUri(deviceServiceUrl: String, username: String, password: String): StreamInfo =
+        getStreamUris(deviceServiceUrl, username, password).first()
+
+    /**
+     * Finds independent ONVIF video sources. Multiple profiles that reference the same
+     * VideoSource (for example main/sub streams) are treated as one camera view.
+     */
+    fun getStreamUris(deviceServiceUrl: String, username: String, password: String): List<StreamInfo> {
         val capabilities = soap(deviceServiceUrl, "http://www.onvif.org/ver10/device/wsdl/GetCapabilities",
             "device", "GetCapabilities", username, password, "<tds:Category>All</tds:Category>")
         val mediaUrl = firstText(capabilities, "XAddr", "Media") ?: deviceServiceUrl
-        val profiles = soap(mediaUrl, "http://www.onvif.org/ver10/media/wsdl/GetProfiles",
+        val profilesDocument = soap(mediaUrl, "http://www.onvif.org/ver10/media/wsdl/GetProfiles",
             "media", "GetProfiles", username, password, "")
-        val profile = elements(profiles, "Profiles").firstOrNull()
-            ?: throw IllegalStateException("ONVIF 服务未返回 Media Profile")
-        val token = profile.getAttribute("token").ifBlank {
-            throw IllegalStateException("ONVIF Profile 缺少 token")
+        val profiles = elements(profilesDocument, "Profiles").mapNotNull { element ->
+            val token = element.getAttribute("token").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val source = descendantText(element, "SourceToken").orEmpty()
+            ProfileInfo(token, source)
         }
-        val body = "<trt:StreamSetup><trt:Stream>RTP-Unicast</trt:Stream><trt:Transport><trt:Protocol>RTSP</trt:Protocol></trt:Transport></trt:StreamSetup>" +
-            "<trt:ProfileToken>${escape(token)}</trt:ProfileToken>"
-        val uriResponse = soap(mediaUrl, "http://www.onvif.org/ver10/media/wsdl/GetStreamUri",
-            "media", "GetStreamUri", username, password, body)
-        val uri = firstText(uriResponse, "Uri")
-            ?: throw IllegalStateException("摄像头没有返回 RTSP 地址")
-        if (!uri.startsWith("rtsp://", true)) throw IllegalStateException("设备返回的地址不是 RTSP：$uri")
-        return StreamInfo(uri, token)
+        if (profiles.isEmpty()) throw IllegalStateException("ONVIF 服务未返回 Media Profile")
+
+        // If source tokens are present, use one profile per distinct physical video source.
+        // If the camera omits source tokens, fall back to a single stream rather than
+        // incorrectly treating main/sub profiles as separate lenses.
+        val selected = if (profiles.any { it.sourceToken.isNotBlank() }) {
+            profiles.filter { it.sourceToken.isNotBlank() }.distinctBy { it.sourceToken }
+        } else {
+            profiles.take(1)
+        }
+
+        return selected.mapIndexed { index, profile ->
+            val body = "<trt:StreamSetup><trt:Stream>RTP-Unicast</trt:Stream><trt:Transport><trt:Protocol>RTSP</trt:Protocol></trt:Transport></trt:StreamSetup>" +
+                "<trt:ProfileToken>${escape(profile.token)}</trt:ProfileToken>"
+            val uriResponse = soap(mediaUrl, "http://www.onvif.org/ver10/media/wsdl/GetStreamUri",
+                "media", "GetStreamUri", username, password, body)
+            val uri = firstText(uriResponse, "Uri")
+                ?: throw IllegalStateException("ONVIF 第 ${index + 1} 路没有返回 RTSP 地址")
+            if (!uri.startsWith("rtsp://", true)) throw IllegalStateException("设备返回的地址不是 RTSP：$uri")
+            StreamInfo(uri, profile.token, profile.sourceToken)
+        }
     }
 
     private fun soap(endpoint: String, action: String, service: String, method: String,
@@ -55,10 +81,11 @@ object OnvifClient {
         }
         try {
             connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-            val stream = if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
-            if (connection.responseCode !in 200..299) {
-                throw IllegalStateException("ONVIF 请求失败 HTTP ${connection.responseCode}：${String(bytes, Charsets.UTF_8).take(500)}")
+            if (code !in 200..299) {
+                throw IllegalStateException("ONVIF 请求失败 HTTP $code：${String(bytes, Charsets.UTF_8).take(500)}")
             }
             val factory = DocumentBuilderFactory.newInstance().apply {
                 isNamespaceAware = true
@@ -88,6 +115,11 @@ object OnvifClient {
     private fun elements(doc: org.w3c.dom.Document, localName: String): List<Element> {
         val nodes = doc.getElementsByTagNameNS("*", localName)
         return (0 until nodes.length).mapNotNull { nodes.item(it) as? Element }
+    }
+
+    private fun descendantText(parent: Element, localName: String): String? {
+        val nodes = parent.getElementsByTagNameNS("*", localName)
+        return if (nodes.length == 0) null else nodes.item(0).textContent?.trim()?.takeIf { it.isNotBlank() }
     }
 
     private fun firstText(doc: org.w3c.dom.Document, localName: String, parentLocalName: String? = null): String? {
