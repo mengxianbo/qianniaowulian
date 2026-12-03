@@ -2,7 +2,10 @@ package cn.mengxianbo.qianniaolocal
 
 import android.graphics.Color
 import android.os.Bundle
+import android.view.Gravity
+import android.view.View
 import android.widget.*
+import androidx.activity.result.ActivityResultLauncher
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.MediaItem
@@ -10,6 +13,10 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import com.google.zxing.client.android.CaptureActivity
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import org.json.JSONObject
 import java.net.URI
 import java.util.UUID
 
@@ -17,89 +24,262 @@ class MainActivity : AppCompatActivity() {
     private lateinit var store: CameraStore
     private lateinit var list: LinearLayout
     private lateinit var playerView: PlayerView
+    private lateinit var qrLauncher: ActivityResultLauncher<ScanOptions>
     private var player: ExoPlayer? = null
     private val cameras = mutableListOf<CameraItem>()
+    private val ink = Color.rgb(24, 39, 54)
+    private val muted = Color.rgb(111, 126, 140)
+    private val blue = Color.rgb(28, 112, 210)
+    private val page = Color.rgb(242, 246, 250)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        qrLauncher = registerForActivityResult(ScanContract()) { result ->
+            val contents = result.contents
+            if (contents.isNullOrBlank()) Toast.makeText(this, "已取消扫码", Toast.LENGTH_SHORT).show()
+            else handleQrResult(contents)
+        }
         store = CameraStore(this)
         cameras += store.load()
         buildUi()
         renderCameras()
     }
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
     private fun buildUi() {
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.rgb(244, 246, 248)) }
-        root.addView(TextView(this).apply {
-            text = "千鸟物联 Lite\n本地摄像头监控 · 无需云账号"
-            textSize = 20f
-            setTextColor(Color.WHITE)
-            setPadding(20, 22, 20, 20)
-            setBackgroundColor(Color.rgb(16, 32, 44))
-        }, LinearLayout.LayoutParams(-1, -2))
-        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(12, 10, 12, 4) }
-        actions.addView(actionButton("添加摄像头") { showAddDialog() }, LinearLayout.LayoutParams(0, 48, 1f))
-        actions.addView(actionButton("搜索 ONVIF") { discoverOnvif() }, LinearLayout.LayoutParams(0, 48, 1f))
-        root.addView(actions)
-        playerView = PlayerView(this).apply { useController = true; setBackgroundColor(Color.BLACK) }
-        root.addView(playerView, LinearLayout.LayoutParams(-1, 230))
-        root.addView(TextView(this).apply {
-            text = "我的设备"; textSize = 17f; setTextColor(Color.rgb(30, 42, 52)); setPadding(16, 14, 16, 8)
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(page) }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(18), dp(20), dp(18))
+            setBackgroundColor(Color.rgb(15, 34, 52))
+        }
+        header.addView(TextView(this).apply {
+            text = "千鸟物联 Lite"; textSize = 23f; setTextColor(Color.WHITE)
+            setTypeface(null, android.graphics.Typeface.BOLD)
         })
+        header.addView(TextView(this).apply {
+            text = "本地摄像头监控 · 无需云账号"; textSize = 13f
+            setTextColor(Color.rgb(190, 207, 222)); setPadding(0, dp(5), 0, 0)
+        })
+        root.addView(header)
+
         val scroll = ScrollView(this)
-        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(12, 0, 12, 16) }
-        scroll.addView(list)
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(22))
+        }
+        scroll.addView(content)
+
+        val quickCard = card()
+        quickCard.addView(TextView(this).apply {
+            text = "添加摄像头"; textSize = 18f; setTextColor(ink)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        })
+        quickCard.addView(TextView(this).apply {
+            text = "扫描机身二维码，或搜索同一局域网内的 ONVIF 设备"
+            textSize = 13f; setTextColor(muted); setPadding(0, dp(5), 0, dp(12))
+        })
+        quickCard.addView(primaryButton("▦  扫码添加摄像头") { startQrScan() },
+            LinearLayout.LayoutParams(-1, dp(50)))
+        val secondary = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        secondary.addView(secondaryButton("搜索局域网") { discoverOnvif() },
+            LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(6) })
+        secondary.addView(secondaryButton("手动添加") { showAddDialog() },
+            LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = dp(6) })
+        quickCard.addView(secondary)
+        content.addView(quickCard)
+
+        content.addView(sectionTitle("实时预览", "选择设备列表中的摄像头开始播放"))
+        playerView = PlayerView(this).apply { useController = true; setBackgroundColor(Color.BLACK) }
+        val previewFrame = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK) }
+        previewFrame.addView(playerView, LinearLayout.LayoutParams(-1, dp(218)))
+        content.addView(previewFrame, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(8); bottomMargin = dp(18)
+        })
+
+        val deviceHeader = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; orientation = LinearLayout.HORIZONTAL }
+        deviceHeader.addView(TextView(this).apply {
+            text = "我的设备"; textSize = 18f; setTextColor(ink); setTypeface(null, android.graphics.Typeface.BOLD)
+        })
+        deviceHeader.addView(TextView(this).apply {
+            text = "  ${cameras.size} 台"; textSize = 12f; setTextColor(muted)
+        })
+        content.addView(deviceHeader)
+        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(list, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        content.addView(TextView(this).apply {
+            text = "连接说明：本版本使用摄像头本地 IP、RTSP 和 ONVIF。二维码若仅包含厂商 UID/序列号，不能单凭 UID 绕过厂商云或设备认证。"
+            textSize = 12f; setTextColor(muted); setPadding(dp(4), dp(14), dp(4), 0)
+        })
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
     }
 
-    private fun actionButton(label: String, action: () -> Unit) = Button(this).apply {
-        text = label; isAllCaps = false; setOnClickListener { action() }
+    private fun card() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(16), dp(16), dp(16), dp(16))
+        setBackgroundColor(Color.WHITE)
+        elevation = dp(2).toFloat()
+    }
+
+    private fun sectionTitle(title: String, subtitle: String): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(18), 0, 0) }
+        box.addView(TextView(this).apply {
+            text = title; textSize = 18f; setTextColor(ink); setTypeface(null, android.graphics.Typeface.BOLD)
+        })
+        box.addView(TextView(this).apply {
+            text = subtitle; textSize = 12f; setTextColor(muted); setPadding(0, dp(3), 0, 0)
+        })
+        return box
+    }
+
+    private fun primaryButton(label: String, action: () -> Unit) = Button(this).apply {
+        text = label; isAllCaps = false; textSize = 15f; setTextColor(Color.WHITE)
+        setBackgroundTintList(android.content.res.ColorStateList.valueOf(blue))
+        setOnClickListener { action() }
+    }
+
+    private fun secondaryButton(label: String, action: () -> Unit) = Button(this).apply {
+        text = label; isAllCaps = false; textSize = 13f; setTextColor(ink)
+        setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(231, 239, 247)))
+        setOnClickListener { action() }
+    }
+
+    private fun startQrScan() {
+        val options = ScanOptions().apply {
+            setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            setPrompt("请扫描摄像头机身二维码")
+            setBeepEnabled(false)
+            setOrientationLocked(false)
+            setCaptureActivity(CaptureActivity::class.java)
+        }
+        qrLauncher.launch(options)
+    }
+
+    private fun handleQrResult(raw: String) {
+        val value = raw.trim()
+        var name = ""
+        var host = ""
+        var stream = ""
+        var uid = ""
+        try {
+            if (value.startsWith("{")) {
+                val json = JSONObject(value)
+                name = json.firstString("name", "deviceName", "devName")
+                host = json.firstString("ip", "host", "address")
+                stream = json.firstString("rtsp", "rtspUrl", "streamUrl", "url")
+                uid = json.firstString("uid", "deviceId", "sn", "serial", "serialNumber")
+            }
+        } catch (_: Exception) { }
+
+        if (stream.startsWith("rtsp://", true)) { saveCamera(name, stream, host); return }
+        if (value.startsWith("rtsp://", true)) { saveCamera(name, value, ""); return }
+        if (host.isBlank() && looksLikeHost(value)) host = value
+        if (host.isBlank() && (value.startsWith("http://") || value.startsWith("https://"))) {
+            host = try { URI(value).host ?: "" } catch (_: Exception) { "" }
+        }
+        if (host.isNotBlank()) {
+            showAddDialog(prefillName = name, prefillHost = host)
+            return
+        }
+
+        val id = uid.ifBlank { value.take(160) }
+        AlertDialog.Builder(this).setTitle("已识别摄像头二维码")
+            .setMessage("识别内容：\n$id\n\n二维码没有提供可直接连接的局域网 IP 或 RTSP 地址。若它是 4G 摄像头 UID/序列号，当前本地直连版无法仅凭 UID 建立厂商 P2P 连接。")
+            .setPositiveButton("手动配置连接") { _, _ -> showAddDialog(prefillName = name) }
+            .setNegativeButton("关闭", null).show()
+    }
+
+    private fun JSONObject.firstString(vararg keys: String): String {
+        for (key in keys) {
+            val v = optString(key).trim()
+            if (v.isNotBlank() && v != "null") return v
+        }
+        return ""
+    }
+
+    private fun looksLikeHost(value: String): Boolean {
+        val v = value.removePrefix("http://").removePrefix("https://").substringBefore("/")
+        return v.matches(Regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}(:[0-9]{1,5})?$")) ||
+            v.matches(Regex("^[a-zA-Z0-9.-]+(:[0-9]{1,5})?$"))
+    }
+
+    private fun showAddDialog(prefillName: String = "", prefillHost: String = "", prefillUrl: String = "") {
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(8), dp(22), 0) }
+        val name = EditText(this).apply { hint = "设备名称，例如：客厅摄像头"; setText(prefillName) }
+        val host = EditText(this).apply { hint = "摄像头局域网 IP"; setText(prefillHost); setSingleLine(true) }
+        val rtsp = EditText(this).apply {
+            hint = "完整 RTSP 地址，例如 rtsp://192.168.1.10:554/stream1"
+            setText(prefillUrl); setSingleLine(true)
+        }
+        panel.addView(name); panel.addView(host); panel.addView(rtsp)
+        AlertDialog.Builder(this).setTitle("添加本地摄像头")
+            .setMessage("请输入摄像头的 RTSP 视频流地址。二维码或 ONVIF 搜索得到的 IP/服务地址不一定是视频流地址，请勿猜测通道路径。")
+            .setView(panel).setNegativeButton("取消", null)
+            .setPositiveButton("保存") { _, _ ->
+                val url = rtsp.text.toString().trim()
+                if (!url.startsWith("rtsp://", true)) {
+                    Toast.makeText(this, "请填写完整的 rtsp:// 视频流地址", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                saveCamera(name.text.toString(), url, host.text.toString().trim())
+            }.show()
+    }
+
+    private fun saveCamera(name: String, url: String, suppliedHost: String) {
+        if (!url.startsWith("rtsp://", true)) {
+            Toast.makeText(this, "不是有效的 RTSP 地址", Toast.LENGTH_LONG).show(); return
+        }
+        val host = suppliedHost.ifBlank { try { URI(url).host ?: "未知设备" } catch (_: Exception) { "未知设备" } }
+        cameras.removeAll { it.rtspUrl == url }
+        cameras += CameraItem(UUID.randomUUID().toString(), name.ifBlank { host }, url, host)
+        store.save(cameras); renderCameras()
+        Toast.makeText(this, "摄像头已保存", Toast.LENGTH_SHORT).show()
     }
 
     private fun renderCameras() {
         list.removeAllViews()
         if (cameras.isEmpty()) {
-            list.addView(TextView(this).apply {
-                text = "还没有摄像头。点击“添加摄像头”填写 RTSP 地址，或搜索局域网 ONVIF 设备。"
-                textSize = 14f; setTextColor(Color.DKGRAY); setPadding(12, 20, 12, 20)
+            val empty = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                setPadding(dp(18), dp(22), dp(18), dp(22)); setBackgroundColor(Color.WHITE)
+            }
+            empty.addView(TextView(this).apply {
+                text = "还没有添加摄像头"; textSize = 16f; setTextColor(ink)
+                setTypeface(null, android.graphics.Typeface.BOLD)
             })
-            return
+            empty.addView(TextView(this).apply {
+                text = "扫码添加、搜索局域网设备，或手动填写 RTSP 地址"
+                textSize = 12f; setTextColor(muted); setPadding(0, dp(6), 0, 0)
+            })
+            list.addView(empty); return
         }
         cameras.forEach { camera ->
-            val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(14, 12, 14, 12); setBackgroundColor(Color.WHITE) }
-            row.addView(TextView(this).apply { text = camera.name; textSize = 16f; setTextColor(Color.BLACK) })
-            row.addView(TextView(this).apply { text = camera.host; textSize = 12f; setTextColor(Color.GRAY) })
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(12), dp(14), dp(12))
+                setBackgroundColor(Color.WHITE); elevation = dp(1).toFloat()
+            }
+            val titleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            titleRow.addView(TextView(this).apply {
+                text = camera.name; textSize = 16f; setTextColor(ink); setTypeface(null, android.graphics.Typeface.BOLD)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            titleRow.addView(TextView(this).apply {
+                text = "本地设备"; textSize = 10f; setTextColor(Color.rgb(28, 130, 90))
+                setPadding(dp(7), dp(4), dp(7), dp(4)); setBackgroundColor(Color.rgb(229, 246, 238))
+            })
+            row.addView(titleRow)
+            row.addView(TextView(this).apply {
+                text = camera.host; textSize = 12f; setTextColor(muted); setPadding(0, dp(4), 0, dp(8))
+            })
             val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            buttons.addView(actionButton("播放") { play(camera) }, LinearLayout.LayoutParams(0, 44, 1f))
-            buttons.addView(actionButton("删除") {
+            buttons.addView(primaryButton("播放") { play(camera) },
+                LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(5) })
+            buttons.addView(secondaryButton("删除") {
                 cameras.removeAll { it.id == camera.id }; store.save(cameras); renderCameras()
-            }, LinearLayout.LayoutParams(0, 44, 1f))
+            }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginStart = dp(5) })
             row.addView(buttons)
-            list.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 10 })
+            list.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         }
-    }
-
-    private fun showAddDialog() {
-        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(22, 8, 22, 0) }
-        val name = EditText(this).apply { hint = "设备名称，例如：客厅摄像头" }
-        val rtsp = EditText(this).apply {
-            hint = "RTSP 地址，例如 rtsp://192.168.1.10:554/stream1"; setSingleLine(true)
-        }
-        panel.addView(name); panel.addView(rtsp)
-        AlertDialog.Builder(this).setTitle("添加本地摄像头")
-            .setMessage("请输入摄像头的 RTSP 视频流地址。ONVIF 搜索结果是设备服务地址，不是 RTSP 地址。设备账号密码仍由摄像头验证。")
-            .setView(panel).setNegativeButton("取消", null)
-            .setPositiveButton("保存") { _, _ ->
-                val url = rtsp.text.toString().trim()
-                if (!url.startsWith("rtsp://")) {
-                    Toast.makeText(this, "请输入有效的 rtsp:// 地址", Toast.LENGTH_LONG).show()
-                    return@setPositiveButton
-                }
-                val host = try { URI(url).host ?: "未知设备" } catch (_: Exception) { "未知设备" }
-                cameras += CameraItem(UUID.randomUUID().toString(), name.text.toString().ifBlank { host }, url, host)
-                store.save(cameras); renderCameras()
-            }.show()
     }
 
     private fun discoverOnvif() {
@@ -107,18 +287,18 @@ class MainActivity : AppCompatActivity() {
         OnvifDiscovery.discover(this) { endpoints ->
             runOnUiThread {
                 if (endpoints.isEmpty()) {
-                    AlertDialog.Builder(this).setMessage("没有发现 ONVIF 设备。请确认手机和摄像头在同一局域网，并允许 Wi-Fi 组播。也可以手动填写 RTSP 地址。")
+                    AlertDialog.Builder(this).setMessage("没有发现 ONVIF 设备。请确认手机和摄像头在同一局域网，并允许 Wi-Fi 组播。也可以扫码或手动填写 RTSP 地址。")
                         .setPositiveButton("知道了", null).show()
                 } else {
                     AlertDialog.Builder(this).setTitle("发现 ${endpoints.size} 个 ONVIF 服务")
                         .setItems(endpoints.toTypedArray()) { _, which ->
-                            AlertDialog.Builder(this)
-                                .setTitle("ONVIF 服务地址")
-                                .setMessage(endpoints[which] + "\n\n这是 ONVIF 管理服务地址，不是视频流地址。下一阶段会实现 GetStreamUri 自动获取 RTSP。当前请从摄像头设置中获取 RTSP 地址。")
-                                .setPositiveButton("手动添加 RTSP") { _, _ -> showAddDialog() }
+                            val endpoint = endpoints[which]
+                            val host = try { URI(endpoint).host ?: "" } catch (_: Exception) { "" }
+                            AlertDialog.Builder(this).setTitle("发现 ONVIF 设备")
+                                .setMessage("$endpoint\n\n这是设备管理服务地址，不是 RTSP 视频流。")
+                                .setPositiveButton("配置视频流") { _, _ -> showAddDialog(prefillHost = host) }
                                 .setNegativeButton("关闭", null).show()
-                        }
-                        .setNegativeButton("关闭", null).show()
+                        }.setNegativeButton("关闭", null).show()
                 }
             }
         }
