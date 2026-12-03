@@ -406,19 +406,20 @@ class MainActivity : AppCompatActivity() {
         }
         val host = suppliedHost.ifBlank { try { URI(url).host ?: "未知设备" } catch (_: Exception) { "未知设备" } }
         val existing = cameras.firstOrNull { it.rtspUrl == url }
-        if (existing != null) {
-            val index = cameras.indexOf(existing)
-            cameras[index] = existing.copy(
+        val camera = if (existing != null) {
+            existing.copy(
                 name = name.ifBlank { existing.name },
                 host = host,
                 deviceId = deviceId.ifBlank { existing.deviceId }
-            )
+            ).also { cameras[cameras.indexOf(existing)] = it }
         } else {
-            cameras += CameraItem(UUID.randomUUID().toString(), name.ifBlank { host }, url, host, deviceId)
+            CameraItem(UUID.randomUUID().toString(), name.ifBlank { host }, url, host, deviceId)
+                .also { cameras += it }
         }
         store.save(cameras)
         renderCameras()
-        Toast.makeText(this, "摄像头已保存", Toast.LENGTH_SHORT).show()
+        autoAssignCameraChannels(camera)
+        Toast.makeText(this, "摄像头已保存，正在连接并打开预览", Toast.LENGTH_SHORT).show()
     }
 
     private fun renderCameras() {
