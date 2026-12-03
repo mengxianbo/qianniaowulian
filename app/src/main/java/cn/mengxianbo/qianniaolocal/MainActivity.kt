@@ -463,18 +463,42 @@ class MainActivity : AppCompatActivity() {
         autoAssignCameraChannels(camera)
     }
 
-    private fun playInSlot(camera: CameraItem, slot: Int) {
+    private fun autoAssignCameraChannels(camera: CameraItem) {
+        val channels = camera.playableChannels().take(3)
+        channels.forEachIndexed { slot, channel -> playInSlot(camera, slot, slot) }
+        for (slot in channels.size until 3) {
+            previewCameraIds[slot] = null
+            previewChannelIndexes[slot] = 0
+            previewPlayers[slot]?.release()
+            previewPlayers[slot] = null
+            previewViews[slot].player = null
+        }
+        savePreviewBindings()
+        Toast.makeText(this, "已自动分配 ${channels.size} 路画面", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun savePreviewBindings() {
+        store.savePreviewSlots((0..2).map { slot ->
+            previewCameraIds[slot]?.let { "${it}::${previewChannelIndexes[slot]}" }
+        })
+    }
+
+    private fun playInSlot(camera: CameraItem, slot: Int, channelIndex: Int = 0) {
+        val channels = camera.playableChannels()
+        val safeIndex = channelIndex.coerceIn(0, channels.lastIndex)
+        val channel = channels[safeIndex]
         previewCameraIds[slot] = camera.id
-        store.savePreviewSlots(previewCameraIds)
+        previewChannelIndexes[slot] = safeIndex
+        savePreviewBindings()
         previewPlayers[slot]?.release()
         previewPlayers[slot] = ExoPlayer.Builder(this).build().also { exo ->
             previewViews[slot].player = exo
             exo.addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
-                    Toast.makeText(this@MainActivity, "${camera.name} 播放失败：${error.errorCodeName}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@MainActivity, "${camera.name} ${channel.name} 播放失败：${error.errorCodeName}", Toast.LENGTH_LONG).show()
                 }
             })
-            exo.setMediaItem(MediaItem.fromUri(camera.rtspUrl))
+            exo.setMediaItem(MediaItem.fromUri(channel.rtspUrl))
             exo.prepare()
             exo.playWhenReady = true
         }
@@ -483,7 +507,9 @@ class MainActivity : AppCompatActivity() {
     private fun restoreSavedPreviewSlots() {
         previewCameraIds.forEachIndexed { slot, cameraId ->
             if (previewPlayers[slot] == null && cameraId != null) {
-                cameras.firstOrNull { it.id == cameraId }?.let { playInSlot(it, slot) }
+                cameras.firstOrNull { it.id == cameraId }?.let { camera ->
+                    playInSlot(camera, slot, previewChannelIndexes[slot])
+                }
             }
         }
     }
