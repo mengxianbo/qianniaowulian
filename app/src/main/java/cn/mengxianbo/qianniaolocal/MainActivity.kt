@@ -355,7 +355,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 store.save(cameras)
-                store.savePreviewSlots(previewCameraIds)
+                savePreviewBindings()
                 renderCameras()
             }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginStart = dp(4) })
             row.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
