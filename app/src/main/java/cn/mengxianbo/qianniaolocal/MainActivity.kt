@@ -206,11 +206,11 @@ class MainActivity : AppCompatActivity() {
                 name = json.firstString("name", "deviceName", "devName")
                 host = json.firstString("ip", "host", "address")
                 stream = json.firstString("rtsp", "rtspUrl", "streamUrl", "url")
-                uid = json.firstString("uid", "deviceId", "sn", "serial", "serialNumber")
+                uid = json.firstString("deviceId", "uid", "sn", "serial", "serialNumber")
             }
         } catch (_: Exception) { }
 
-        if (stream.startsWith("rtsp://", true)) { saveCamera(name, stream, host); return }
+        if (stream.startsWith("rtsp://", true)) { saveCamera(name, stream, host, uid); return }
         if (value.startsWith("rtsp://", true)) { saveCamera(name, value, ""); return }
         if (host.isBlank() && looksLikeHost(value)) host = value
         if (host.isBlank() && (value.startsWith("http://") || value.startsWith("https://"))) {
@@ -264,14 +264,24 @@ class MainActivity : AppCompatActivity() {
             }.show()
     }
 
-    private fun saveCamera(name: String, url: String, suppliedHost: String) {
+    private fun saveCamera(name: String, url: String, suppliedHost: String, deviceId: String = "") {
         if (!url.startsWith("rtsp://", true)) {
             Toast.makeText(this, "不是有效的 RTSP 地址", Toast.LENGTH_LONG).show(); return
         }
         val host = suppliedHost.ifBlank { try { URI(url).host ?: "未知设备" } catch (_: Exception) { "未知设备" } }
-        cameras.removeAll { it.rtspUrl == url }
-        cameras += CameraItem(UUID.randomUUID().toString(), name.ifBlank { host }, url, host)
-        store.save(cameras); renderCameras()
+        val existing = cameras.firstOrNull { it.rtspUrl == url }
+        if (existing != null) {
+            val index = cameras.indexOf(existing)
+            cameras[index] = existing.copy(
+                name = name.ifBlank { existing.name },
+                host = host,
+                deviceId = deviceId.ifBlank { existing.deviceId }
+            )
+        } else {
+            cameras += CameraItem(UUID.randomUUID().toString(), name.ifBlank { host }, url, host, deviceId)
+        }
+        store.save(cameras)
+        renderCameras()
         Toast.makeText(this, "摄像头已保存", Toast.LENGTH_SHORT).show()
     }
 
