@@ -723,10 +723,31 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    private fun sharePayload(camera: CameraItem): String = JSONObject()
-        .put("app", "qianniao-lite").put("version", 1)
-        .put("name", camera.name).put("host", camera.host)
-        .put("deviceId", camera.deviceId).put("rtsp", camera.rtspUrl).toString()
+    /**
+     * Portable connection bundle for sharing between installations of this app.
+     * Include every known stream so the receiver can restore multi-channel previews.
+     */
+    private fun sharePayload(camera: CameraItem): String {
+        val streams = org.json.JSONArray()
+        camera.playableChannels().forEachIndexed { index, channel ->
+            streams.put(JSONObject()
+                .put("id", channel.id.ifBlank { "channel-$index" })
+                .put("name", channel.name.ifBlank { "画面 ${index + 1}" })
+                .put("rtsp", channel.rtspUrl)
+                .put("profileToken", channel.profileToken)
+                .put("sourceToken", channel.sourceToken))
+        }
+        return JSONObject()
+            .put("app", "monitoring-system")
+            .put("format", "camera-connection")
+            .put("version", 2)
+            .put("name", camera.name)
+            .put("host", camera.host)
+            .put("deviceId", camera.deviceId)
+            .put("rtsp", camera.rtspUrl)
+            .put("channels", streams)
+            .toString()
+    }
 
     private fun confirmShare(camera: CameraItem) {
         AlertDialog.Builder(this).setTitle("分享摄像头连接")
@@ -758,7 +779,7 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this, "请填写手机号", Toast.LENGTH_SHORT).show()
                 } else {
                     val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number")).apply {
-                        putExtra("sms_body", "千鸟物联 Lite 摄像头连接配置：\n" + sharePayload(camera))
+                        putExtra("sms_body", "监控系统 摄像头连接配置：\n" + sharePayload(camera))
                     }
                     try { startActivity(intent) }
                     catch (_: Exception) { Toast.makeText(this, "设备没有可用的短信应用", Toast.LENGTH_LONG).show() }
@@ -770,7 +791,7 @@ class MainActivity : AppCompatActivity() {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, "摄像头连接：${camera.name}")
-            putExtra(Intent.EXTRA_TEXT, "千鸟物联 Lite 连接配置：\n" + sharePayload(camera))
+            putExtra(Intent.EXTRA_TEXT, "监控系统 连接配置：\n" + sharePayload(camera))
         }
         startActivity(Intent.createChooser(intent, "分享摄像头连接"))
     }
@@ -788,7 +809,7 @@ class MainActivity : AppCompatActivity() {
                 setPadding(dp(12), dp(12), dp(12), dp(12))
             }
             AlertDialog.Builder(this).setTitle("摄像头连接二维码")
-                .setMessage("对方可用千鸟物联 Lite 扫码或从相册导入。二维码可能包含账号密码，请勿公开发布。")
+                .setMessage("对方可用监控系统 扫码或从相册导入。二维码可能包含账号密码，请勿公开发布。")
                 .setView(image)
                 .setPositiveButton("分享二维码图片") { _, _ -> shareQrImage(bitmap, camera.name) }
                 .setNeutralButton("分享文字") { _, _ -> shareConnectionText(camera) }
@@ -806,7 +827,7 @@ class MainActivity : AppCompatActivity() {
             val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "image/png"; putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_TEXT, "摄像头连接二维码：${name}（使用千鸟物联 Lite 扫描导入）")
+                putExtra(Intent.EXTRA_TEXT, "摄像头连接二维码：${name}（使用监控系统 扫描导入）")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             startActivity(Intent.createChooser(intent, "分享二维码到微信或其他应用"))
