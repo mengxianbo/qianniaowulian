@@ -13,6 +13,8 @@ import com.google.zxing.qrcode.QRCodeWriter
 import java.io.File
 import java.io.FileOutputStream
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.widget.*
@@ -681,28 +683,80 @@ class MainActivity : AppCompatActivity() {
         savePreviewBindings()
         previewPlayers[slot]?.release()
 
-        // Many cameras/NVRs block RTP-over-UDP. Try the normal RTSP transport first,
-        // then retry once over interleaved RTP/TCP if the first attempt fails.
-        var tcpFallbackAttempted = false
+        val handler = Handler(Looper.getMainLooper())
+        var tcpMode = false
+        var firstFrameRendered = false
+        var timeoutRunnable: Runnable? = null
         val exo = ExoPlayer.Builder(this).build()
         previewPlayers[slot] = exo
         previewViews[slot].player = exo
+
+        fun armFirstFrameTimeout() {
+            timeoutRunnable?.let(handler::removeCallbacks)
+            timeoutRunnable = Runnable {
+                if (!firstFrameRendered && previewPlayers.getOrNull(slot) === exo) {
+                    if (!tcpMode) {
+                        tcpMode = true
+                        Toast.makeText(this, "${camera.name}：连接后未收到视频画面，正在切换 RTSP-TCP…", Toast.LENGTH_LONG).show()
+                        exo.stop()
+                        exo.setMediaSource(
+                            RtspMediaSource.Factory().setForceUseRtpTcp(true)
+                                .createMediaSource(MediaItem.fromUri(channel.rtspUrl))
+                        )
+                        exo.prepare()
+                        exo.playWhenReady = true
+                        armFirstFrameTimeout()
+                    } else {
+                        Toast.makeText(this,
+                            "${camera.name}：已等待视频首帧但仍黑屏。请检查 RTSP 通道、账号密码及摄像头编码（建议 H.264）。",
+                            Toast.LENGTH_LONG).show()
+                    }
+                }
+            }.also { handler.postDelayed(it, 15000L) }
+        }
+
         exo.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                val message = when (state) {
+                    Player.STATE_BUFFERING -> "${camera.name}：正在连接视频流…"
+                    Player.STATE_READY -> "${camera.name}：视频流已就绪，等待画面…"
+                    Player.STATE_ENDED -> "${camera.name}：视频流已结束"
+                    else -> null
+                }
+                if (message != null && !firstFrameRendered) {
+                    // Keep status feedback concise; the first-frame timeout handles persistent black screens.
+                }
+            }
+
+            override fun onRenderedFirstFrame() {
+                firstFrameRendered = true
+                timeoutRunnable?.let(handler::removeCallbacks)
+                Toast.makeText(this@MainActivity, "${camera.name}：已收到视频画面", Toast.LENGTH_SHORT).show()
+            }
+
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    // A decoded video size is available; the first rendered frame callback confirms display.
+                }
+            }
+
             override fun onPlayerError(error: PlaybackException) {
-                if (!tcpFallbackAttempted) {
-                    tcpFallbackAttempted = true
-                    Toast.makeText(this@MainActivity, "${camera.name}：UDP 播放失败，正在切换 RTSP-TCP 重试…", Toast.LENGTH_LONG).show()
+                if (!tcpMode && previewPlayers.getOrNull(slot) === exo) {
+                    tcpMode = true
+                    Toast.makeText(this@MainActivity, "${camera.name}：RTSP 默认传输失败，切换 TCP 重试…", Toast.LENGTH_LONG).show()
                     exo.stop()
-                    val tcpSource = RtspMediaSource.Factory()
-                        .setForceUseRtpTcp(true)
-                        .createMediaSource(MediaItem.fromUri(channel.rtspUrl))
-                    exo.setMediaSource(tcpSource)
+                    exo.setMediaSource(
+                        RtspMediaSource.Factory().setForceUseRtpTcp(true)
+                            .createMediaSource(MediaItem.fromUri(channel.rtspUrl))
+                    )
                     exo.prepare()
                     exo.playWhenReady = true
+                    armFirstFrameTimeout()
                 } else {
+                    timeoutRunnable?.let(handler::removeCallbacks)
                     val detail = error.cause?.message ?: error.message ?: error.errorCodeName
                     Toast.makeText(this@MainActivity,
-                        "${camera.name} ${channel.name} 播放失败（UDP/TCP 均失败）：${error.errorCodeName}；${detail.take(120)}",
+                        "${camera.name} ${channel.name} 播放失败：${error.errorCodeName}；${detail.take(120)}",
                         Toast.LENGTH_LONG).show()
                 }
             }
@@ -710,6 +764,7 @@ class MainActivity : AppCompatActivity() {
         exo.setMediaItem(MediaItem.fromUri(channel.rtspUrl))
         exo.prepare()
         exo.playWhenReady = true
+        armFirstFrameTimeout()
     }
 
     private fun restoreSavedPreviewSlots() {
