@@ -287,21 +287,62 @@ class MainActivity : AppCompatActivity() {
         OnvifDiscovery.discover(this) { endpoints ->
             runOnUiThread {
                 if (endpoints.isEmpty()) {
-                    AlertDialog.Builder(this).setMessage("没有发现 ONVIF 设备。请确认手机和摄像头在同一局域网，并允许 Wi-Fi 组播。也可以扫码或手动填写 RTSP 地址。")
+                    AlertDialog.Builder(this).setMessage("没有发现 ONVIF 设备。请确认手机和摄像头在同一局域网，并允许 Wi-Fi 组播。")
                         .setPositiveButton("知道了", null).show()
                 } else {
                     AlertDialog.Builder(this).setTitle("发现 ${endpoints.size} 个 ONVIF 服务")
                         .setItems(endpoints.toTypedArray()) { _, which ->
-                            val endpoint = endpoints[which]
-                            val host = try { URI(endpoint).host ?: "" } catch (_: Exception) { "" }
-                            AlertDialog.Builder(this).setTitle("发现 ONVIF 设备")
-                                .setMessage("$endpoint\n\n这是设备管理服务地址，不是 RTSP 视频流。")
-                                .setPositiveButton("配置视频流") { _, _ -> showAddDialog(prefillHost = host) }
-                                .setNegativeButton("关闭", null).show()
+                            showOnvifCredentials(endpoints[which])
                         }.setNegativeButton("关闭", null).show()
                 }
             }
         }
+    }
+
+    private fun showOnvifCredentials(endpoint: String) {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(8), dp(22), 0)
+        }
+        val username = EditText(this).apply {
+            hint = "摄像头 ONVIF 用户名（可留空尝试匿名）"
+            setSingleLine(true)
+        }
+        val password = EditText(this).apply {
+            hint = "摄像头密码"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+        }
+        panel.addView(username)
+        panel.addView(password)
+        AlertDialog.Builder(this).setTitle("获取 ONVIF 视频流")
+            .setMessage("$endpoint\n\n输入摄像头本地 ONVIF 账户。账号仅保存在本机加密存储中，不会发送到任何厂商云服务。")
+            .setView(panel).setNegativeButton("取消", null)
+            .setPositiveButton("连接并获取视频流") { _, _ ->
+                val user = username.text.toString().trim()
+                val pass = password.text.toString()
+                Toast.makeText(this, "正在读取设备媒体配置…", Toast.LENGTH_SHORT).show()
+                Thread {
+                    try {
+                        val stream = OnvifClient.getStreamUri(endpoint, user, pass)
+                        val playbackUri = if (user.isNotBlank() && !stream.rtspUri.substringAfter("://").substringBefore("@").contains(":")) {
+                            val encodedUser = java.net.URLEncoder.encode(user, "UTF-8")
+                            val encodedPass = java.net.URLEncoder.encode(pass, "UTF-8")
+                            stream.rtspUri.replace("://", "://$encodedUser:$encodedPass@")
+                        } else stream.rtspUri
+                        runOnUiThread {
+                            saveCamera("ONVIF 摄像头", playbackUri, try { URI(endpoint).host ?: "" } catch (_: Exception) { "" })
+                            Toast.makeText(this, "已获取 RTSP 地址（Profile: ${stream.profileToken}）", Toast.LENGTH_LONG).show()
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread {
+                            AlertDialog.Builder(this).setTitle("ONVIF 获取失败")
+                                .setMessage(e.message ?: "未知错误")
+                                .setPositiveButton("重试", null).show()
+                        }
+                    }
+                }.start()
+            }.show()
     }
 
     private fun play(camera: CameraItem) {
