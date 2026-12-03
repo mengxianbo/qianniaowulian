@@ -59,7 +59,7 @@ class MainActivity : AppCompatActivity() {
             setTypeface(null, android.graphics.Typeface.BOLD)
         })
         header.addView(TextView(this).apply {
-            text = "本地摄像头监控 · 无需云账号"; textSize = 13f
+            text = "本地直连 + 远程连接架构 · 4G / Wi-Fi"; textSize = 13f
             setTextColor(Color.rgb(190, 207, 222)); setPadding(0, dp(5), 0, 0)
         })
         root.addView(header)
@@ -76,7 +76,7 @@ class MainActivity : AppCompatActivity() {
             setTypeface(null, android.graphics.Typeface.BOLD)
         })
         quickCard.addView(TextView(this).apply {
-            text = "扫描机身二维码，或搜索同一局域网内的 ONVIF 设备"
+            text = "扫描设备二维码、搜索局域网 ONVIF，或手动添加 RTSP"
             textSize = 13f; setTextColor(muted); setPadding(0, dp(5), 0, dp(12))
         })
         quickCard.addView(primaryButton("▦  扫码添加摄像头") { startQrScan() },
@@ -108,7 +108,7 @@ class MainActivity : AppCompatActivity() {
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(list, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         content.addView(TextView(this).apply {
-            text = "连接说明：本版本使用摄像头本地 IP、RTSP 和 ONVIF。二维码若仅包含厂商 UID/序列号，不能单凭 UID 绕过厂商云或设备认证。"
+            text = "远程观看目标：手机流量或异地 Wi-Fi 均可连接。当前构建仍需接入设备 P2P SDK 或边缘网关及信令/中继服务；仅有 UID 的 4G 摄像头不能直接远程播放。详见仓库 REMOTE-ARCHITECTURE.md。"
             textSize = 12f; setTextColor(muted); setPadding(dp(4), dp(14), dp(4), 0)
         })
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
