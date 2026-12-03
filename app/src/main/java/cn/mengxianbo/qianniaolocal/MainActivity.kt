@@ -405,15 +405,25 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "正在读取设备媒体配置…", Toast.LENGTH_SHORT).show()
                 Thread {
                     try {
-                        val stream = OnvifClient.getStreamUri(endpoint, user, pass)
-                        val playbackUri = if (user.isNotBlank() && URI(stream.rtspUri).userInfo == null) {
-                            val encodedUser = java.net.URLEncoder.encode(user, "UTF-8")
-                            val encodedPass = java.net.URLEncoder.encode(pass, "UTF-8")
-                            stream.rtspUri.replace("://", "://$encodedUser:$encodedPass@")
-                        } else stream.rtspUri
+                        val streams = OnvifClient.getStreamUris(endpoint, user, pass)
+                        val channels = streams.mapIndexed { index, stream ->
+                            val playbackUri = if (user.isNotBlank() && URI(stream.rtspUri).userInfo == null) {
+                                val encodedUser = java.net.URLEncoder.encode(user, "UTF-8")
+                                val encodedPass = java.net.URLEncoder.encode(pass, "UTF-8")
+                                stream.rtspUri.replace("://", "://$encodedUser:$encodedPass@")
+                            } else stream.rtspUri
+                            CameraChannel(
+                                stream.sourceToken.ifBlank { stream.profileToken },
+                                "镜头 ${index + 1}",
+                                playbackUri,
+                                stream.profileToken,
+                                stream.sourceToken
+                            )
+                        }
                         runOnUiThread {
-                            saveCamera("ONVIF 摄像头", playbackUri, try { URI(endpoint).host ?: "" } catch (_: Exception) { "" })
-                            Toast.makeText(this, "已获取 RTSP 地址（Profile: ${stream.profileToken}）", Toast.LENGTH_LONG).show()
+                            val host = try { URI(endpoint).host ?: "" } catch (_: Exception) { "" }
+                            saveCameraChannels("ONVIF 摄像头", host, channels)
+                            Toast.makeText(this, "自动识别到 ${channels.size} 路独立画面，已保存设备绑定", Toast.LENGTH_LONG).show()
                         }
                     } catch (e: Exception) {
                         runOnUiThread {
@@ -424,6 +434,33 @@ class MainActivity : AppCompatActivity() {
                     }
                 }.start()
             }.show()
+    }
+
+    private fun saveCameraChannels(name: String, host: String, channels: List<CameraChannel>) {
+        if (channels.isEmpty()) {
+            Toast.makeText(this, "设备没有提供可用视频通道", Toast.LENGTH_LONG).show()
+            return
+        }
+        val existing = cameras.firstOrNull { it.host == host && host.isNotBlank() }
+        val camera = if (existing != null) {
+            existing.copy(
+                name = name.ifBlank { existing.name },
+                rtspUrl = channels.first().rtspUrl,
+                channels = channels
+            ).also { updated -> cameras[cameras.indexOf(existing)] = updated }
+        } else {
+            CameraItem(
+                UUID.randomUUID().toString(),
+                name.ifBlank { host },
+                channels.first().rtspUrl,
+                host,
+                host,
+                channels
+            ).also { cameras += it }
+        }
+        store.save(cameras)
+        renderCameras()
+        autoAssignCameraChannels(camera)
     }
 
     private fun playInSlot(camera: CameraItem, slot: Int) {
