@@ -386,7 +386,7 @@ class MainActivity : AppCompatActivity() {
             channels.forEachIndexed { channelIndex, channel ->
                 channelButtons.addView(secondaryButton(channel.name) {
                     val targetSlot = previewCameraIds.indexOfFirst { it == null }
-                        .let { if (it >= 0) it else channelIndex.coerceAtMost(2) }
+                        .let { if (it >= 0) it else previewCameraIds.size }
                     playInSlot(camera, targetSlot, channelIndex)
                 }, LinearLayout.LayoutParams(0, dp(36), 1f).apply {
                     if (channelIndex > 0) marginStart = dp(4)
@@ -540,7 +540,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Add remaining channels to free slots, allowing mixed devices in the 3-up view.
+        // Add remaining channels to free slots, allowing mixed devices in the adaptive preview grid.
         for (channelIndex in pending) {
             val freeSlot = previewCameraIds.indexOfFirst { it == null }
                 .let { if (it >= 0) it else previewCameraIds.size }
