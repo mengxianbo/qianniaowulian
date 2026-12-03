@@ -40,7 +40,7 @@ object OnvifDiscovery {
                             .find(xml)?.groupValues?.get(1)?.trim()?.split(Regex("\\s+"))
                             ?.filter { it.startsWith("http://") || it.startsWith("https://") }
                             ?.forEach { found += it }
-                    } catch (_: java.net.SocketTimeoutException) { break }
+                    } catch (_: java.net.SocketTimeoutException) { continue }
                 }
             } catch (_: Exception) {
             } finally {
