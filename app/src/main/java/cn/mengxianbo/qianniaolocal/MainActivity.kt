@@ -400,6 +400,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun playInSlot(camera: CameraItem, slot: Int) {
+        previewCameraIds[slot] = camera.id
+        store.savePreviewSlots(previewCameraIds)
         previewPlayers[slot]?.release()
         previewPlayers[slot] = ExoPlayer.Builder(this).build().also { exo ->
             previewViews[slot].player = exo
@@ -411,6 +413,14 @@ class MainActivity : AppCompatActivity() {
             exo.setMediaItem(MediaItem.fromUri(camera.rtspUrl))
             exo.prepare()
             exo.playWhenReady = true
+        }
+    }
+
+    private fun restoreSavedPreviewSlots() {
+        previewCameraIds.forEachIndexed { slot, cameraId ->
+            if (previewPlayers[slot] == null && cameraId != null) {
+                cameras.firstOrNull { it.id == cameraId }?.let { playInSlot(it, slot) }
+            }
         }
     }
 
@@ -497,6 +507,11 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             Toast.makeText(this, "分享二维码失败：${e.message}", Toast.LENGTH_LONG).show()
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::store.isInitialized && previewViews.isNotEmpty()) restoreSavedPreviewSlots()
     }
 
     override fun onStop() { super.onStop(); releasePlayers() }
