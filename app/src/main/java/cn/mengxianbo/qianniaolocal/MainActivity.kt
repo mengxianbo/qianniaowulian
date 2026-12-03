@@ -425,8 +425,12 @@ class MainActivity : AppCompatActivity() {
                     AlertDialog.Builder(this).setMessage("没有发现 ONVIF 设备。请确认手机和摄像头在同一局域网，并允许 Wi-Fi 组播。")
                         .setPositiveButton("知道了", null).show()
                 } else {
-                    AlertDialog.Builder(this).setTitle("发现 ${endpoints.size} 个 ONVIF 服务")
-                        .setItems(endpoints.toTypedArray()) { _, which ->
+                    val labels = endpoints.map { endpoint ->
+                        val ip = try { URI(endpoint).host ?: "未知 IP" } catch (_: Exception) { "未知 IP" }
+                        "$ip    ·    ONVIF"
+                    }.toTypedArray()
+                    AlertDialog.Builder(this).setTitle("发现 ${endpoints.size} 个 ONVIF 设备")
+                        .setItems(labels) { _, which ->
                             showOnvifCredentials(endpoints[which])
                         }.setNegativeButton("关闭", null).show()
                 }
@@ -476,8 +480,17 @@ class MainActivity : AppCompatActivity() {
                         }
                         runOnUiThread {
                             val host = try { URI(endpoint).host ?: "" } catch (_: Exception) { "" }
-                            saveCameraChannels("ONVIF 摄像头", host, channels)
-                            Toast.makeText(this, "自动识别到 ${channels.size} 路独立画面，已保存设备绑定", Toast.LENGTH_LONG).show()
+                            val addressList = channels.mapIndexed { index, channel ->
+                                "${index + 1}. ${channel.name}\n${maskRtspCredentials(channel.rtspUrl)}"
+                            }.joinToString("\n\n")
+                            AlertDialog.Builder(this)
+                                .setTitle("自动识别完成")
+                                .setMessage("设备 IP：$host\n识别到 ${channels.size} 路视频流\n\n完整 RTSP 地址：\n$addressList\n\n地址已从摄像头 ONVIF 服务读取，不是猜测生成。")
+                                .setNegativeButton("暂不保存", null)
+                                .setPositiveButton("保存并连接") { _, _ ->
+                                    saveCameraChannels("ONVIF 摄像头", host, channels)
+                                    Toast.makeText(this, "设备 IP 和 ${channels.size} 路 RTSP 地址已加密保存", Toast.LENGTH_LONG).show()
+                                }.show()
                         }
                     } catch (e: Exception) {
                         runOnUiThread {
@@ -489,6 +502,10 @@ class MainActivity : AppCompatActivity() {
                 }.start()
             }.show()
     }
+
+    /** Hide embedded RTSP credentials in dialogs; the actual URI remains in encrypted local storage. */
+    private fun maskRtspCredentials(uri: String): String =
+        uri.replace(Regex("(?i)(rtsp://)[^/@]+@"), "$1***@")
 
     private fun saveCameraChannels(name: String, host: String, channels: List<CameraChannel>) {
         if (channels.isEmpty()) {
