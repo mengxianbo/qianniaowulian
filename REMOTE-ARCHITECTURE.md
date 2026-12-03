@@ -129,3 +129,13 @@ Authentication currently implements WS-Security UsernameToken PasswordDigest. Th
 | Vendor-cloud-free remote access for arbitrary 4G CGNAT cameras | Not possible without device-side or site-gateway outbound connectivity |
 
 Do not label a camera as compatible until it has been tested against a real device model and firmware. The app does not send camera credentials to a vendor cloud; credentials and stream URLs are retained locally using Android encrypted preferences.
+## Persistent pairing, gallery QR, three-view preview and sharing
+
+- Live QR scanning uses a dedicated portrait-only capture activity. Gallery import uses Android's image picker and ZXing to decode QR images.
+- Camera profiles (stable local record ID, display name, device identifier, host, RTSP URI) are stored in EncryptedSharedPreferences. Older saved profiles remain readable; deviceId is optional.
+- Three preview slots are saved by camera record ID. The app releases player resources when backgrounded, then restores the saved slot-to-camera bindings and reconnects on resume/relaunch. This avoids rescanning/re-pairing; it does not promise uninterrupted playback while the app is closed.
+- A camera can be assigned to any of the three preview slots. Three simultaneous RTSP sessions depend on phone decoding capacity, network bandwidth, and camera stream limits.
+- Sharing offers phone-number SMS composer, a QR code that can be sent through WeChat, and Android system sharing. Imported shared QR JSON is recognized by the gallery/live scanner.
+- Share payload contains the RTSP URL and may contain embedded credentials. It is shown with a warning and must only be sent to trusted recipients. No vendor cloud is used.
+
+Phone-number sharing opens the user's SMS application with a prefilled message; the user confirms sending. WeChat delivery uses Android's system share sheet with the QR image. The app cannot silently send SMS or force a particular WeChat account.
