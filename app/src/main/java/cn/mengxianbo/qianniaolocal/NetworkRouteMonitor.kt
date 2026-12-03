@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
 
 /**
  * Reports Android's current default route. This is deliberately only route
@@ -13,6 +15,7 @@ class NetworkRouteMonitor(context: Context) {
     private val connectivity = context.applicationContext
         .getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     private var callback: ConnectivityManager.NetworkCallback? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var listener: ((String) -> Unit)? = null
 
     fun start(onChanged: (String) -> Unit) {
@@ -41,7 +44,7 @@ class NetworkRouteMonitor(context: Context) {
     }
 
     private fun publish() {
-        listener?.invoke(currentRoute())
+        mainHandler.post { listener?.invoke(currentRoute()) }
     }
 
     private fun currentRoute(): String {
