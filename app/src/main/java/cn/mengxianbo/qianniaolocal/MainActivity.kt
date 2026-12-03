@@ -320,12 +320,27 @@ class MainActivity : AppCompatActivity() {
                 text = if (camera.deviceId.isBlank()) camera.host else "${camera.host}  ·  ID: ${camera.deviceId}"
                 textSize = 12f; setTextColor(muted); setPadding(0, dp(4), 0, dp(8))
             })
-            val slots = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            (0..2).forEach { slot ->
-                slots.addView(secondaryButton("画面 ${slot + 1}") { playInSlot(camera, slot) },
-                    LinearLayout.LayoutParams(0, dp(38), 1f).apply { if (slot > 0) marginStart = dp(4) })
+            val channels = camera.playableChannels()
+            row.addView(TextView(this).apply {
+                text = "已识别 ${channels.size} 路独立视频通道"
+                textSize = 12f
+                setTextColor(if (channels.size > 1) Color.rgb(28, 130, 90) else muted)
+                setPadding(0, dp(2), 0, dp(6))
+            })
+            row.addView(primaryButton("自动分配 ${minOf(channels.size, 3)} 路画面") {
+                autoAssignCameraChannels(camera)
+            }, LinearLayout.LayoutParams(-1, dp(40)))
+            val channelButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            channels.take(3).forEachIndexed { channelIndex, channel ->
+                channelButtons.addView(secondaryButton(channel.name) {
+                    val targetSlot = previewCameraIds.indexOfFirst { it == null }
+                        .let { if (it >= 0) it else channelIndex.coerceAtMost(2) }
+                    playInSlot(camera, targetSlot, channelIndex)
+                }, LinearLayout.LayoutParams(0, dp(36), 1f).apply {
+                    if (channelIndex > 0) marginStart = dp(4)
+                })
             }
-            row.addView(slots)
+            row.addView(channelButtons, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
             val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             actions.addView(secondaryButton("分享连接") { confirmShare(camera) },
                 LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(4) })
