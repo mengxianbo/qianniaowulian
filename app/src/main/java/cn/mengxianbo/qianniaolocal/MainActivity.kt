@@ -42,6 +42,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var galleryLauncher: ActivityResultLauncher<String>
     private val cameras = mutableListOf<CameraItem>()
     private val previewCameraIds = mutableListOf<String?>(null, null, null)
+    private val previewChannelIndexes = mutableListOf(0, 0, 0)
     private val ink = Color.rgb(24, 39, 54)
     private val muted = Color.rgb(111, 126, 140)
     private val blue = Color.rgb(28, 112, 210)
@@ -60,8 +61,14 @@ class MainActivity : AppCompatActivity() {
         store = CameraStore(this)
         cameras += store.load()
         previewCameraIds.clear()
-        previewCameraIds.addAll(store.loadPreviewSlots().take(3))
+        previewChannelIndexes.clear()
+        store.loadPreviewSlots().take(3).forEach { saved ->
+            val parts = saved?.split("::", limit = 2)
+            previewCameraIds.add(parts?.getOrNull(0)?.takeIf { it.isNotBlank() })
+            previewChannelIndexes.add(parts?.getOrNull(1)?.toIntOrNull() ?: 0)
+        }
         while (previewCameraIds.size < 3) previewCameraIds.add(null)
+        while (previewChannelIndexes.size < 3) previewChannelIndexes.add(0)
         buildUi()
         renderCameras()
     }
@@ -112,7 +119,7 @@ class MainActivity : AppCompatActivity() {
         quickCard.addView(secondary)
         content.addView(quickCard)
 
-        content.addView(sectionTitle("实时预览", "最多三路同时播放；在设备卡片中选择画面 1 / 2 / 3"))
+        content.addView(sectionTitle("实时预览", "自动识别摄像头独立镜头数量，并按通道自动填充画面；最多同时显示三路"))
         previewGrid = GridLayout(this).apply { columnCount = 2; rowCount = 2; setBackgroundColor(Color.BLACK) }
         repeat(3) { index ->
             val view = PlayerView(this).apply { useController = true; setBackgroundColor(Color.BLACK) }
