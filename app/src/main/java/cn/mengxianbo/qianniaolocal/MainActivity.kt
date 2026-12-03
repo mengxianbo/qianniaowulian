@@ -1,0 +1,566 @@
+package cn.mengxianbo.qianniaolocal
+
+import android.graphics.Color
+import android.graphics.Bitmap
+import android.content.Intent
+import android.net.Uri
+import android.widget.ImageView
+import android.widget.GridLayout
+import androidx.core.content.FileProvider
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import java.io.File
+import java.io.FileOutputStream
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.widget.*
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import com.journeyapps.barcodescanner.CaptureActivity
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import org.json.JSONObject
+import java.net.URI
+import java.util.UUID
+
+class MainActivity : AppCompatActivity() {
+    private lateinit var store: CameraStore
+    private lateinit var list: LinearLayout
+    private lateinit var previewGrid: GridLayout
+    private val previewViews = mutableListOf<PlayerView>()
+    private val previewPlayers = arrayOfNulls<ExoPlayer>(3)
+    private lateinit var qrLauncher: ActivityResultLauncher<ScanOptions>
+    private lateinit var galleryLauncher: ActivityResultLauncher<String>
+    private val cameras = mutableListOf<CameraItem>()
+    private val previewCameraIds = mutableListOf<String?>(null, null, null)
+    private val previewChannelIndexes = mutableListOf(0, 0, 0)
+    private val ink = Color.rgb(24, 39, 54)
+    private val muted = Color.rgb(111, 126, 140)
+    private val blue = Color.rgb(28, 112, 210)
+    private val page = Color.rgb(242, 246, 250)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        qrLauncher = registerForActivityResult(ScanContract()) { result ->
+            val contents = result.contents
+            if (contents.isNullOrBlank()) Toast.makeText(this, "已取消扫码", Toast.LENGTH_SHORT).show()
+            else handleQrResult(contents)
+        }
+        galleryLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            if (uri != null) decodeGalleryQr(uri)
+        }
+        store = CameraStore(this)
+        cameras += store.load()
+        previewCameraIds.clear()
+        val savedSlots = store.loadPreviewSlots().take(3)
+        savedSlots.forEach { saved ->
+            val parts = saved?.split("::", limit = 2)
+            previewCameraIds.add(parts?.getOrNull(0)?.takeIf { it.isNotBlank() })
+            previewChannelIndexes.add(parts?.getOrNull(1)?.toIntOrNull() ?: 0)
+        }
+        while (previewCameraIds.size < 3) previewCameraIds.add(null)
+        while (previewChannelIndexes.size < 3) previewChannelIndexes.add(0)
+        buildUi()
+        renderCameras()
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun buildUi() {
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(page) }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(18), dp(20), dp(18))
+            setBackgroundColor(Color.rgb(15, 34, 52))
+        }
+        header.addView(TextView(this).apply {
+            text = "千鸟物联 Lite"; textSize = 23f; setTextColor(Color.WHITE)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        })
+        header.addView(TextView(this).apply {
+            text = "本地直连 + 远程连接架构 · 4G / Wi-Fi"; textSize = 13f
+            setTextColor(Color.rgb(190, 207, 222)); setPadding(0, dp(5), 0, 0)
+        })
+        root.addView(header)
+
+        val scroll = ScrollView(this)
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(22))
+        }
+        scroll.addView(content)
+
+        val quickCard = card()
+        quickCard.addView(TextView(this).apply {
+            text = "添加摄像头"; textSize = 18f; setTextColor(ink)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        })
+        quickCard.addView(TextView(this).apply {
+            text = "扫描设备二维码、搜索局域网 ONVIF，或手动添加 RTSP"
+            textSize = 13f; setTextColor(muted); setPadding(0, dp(5), 0, dp(12))
+        })
+        quickCard.addView(primaryButton("▦  扫码添加摄像头") { startQrScan() },
+            LinearLayout.LayoutParams(-1, dp(50)))
+        quickCard.addView(secondaryButton("从相册选择二维码图片") { galleryLauncher.launch("image/*") },
+            LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(7) })
+        val secondary = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        secondary.addView(secondaryButton("搜索局域网") { discoverOnvif() },
+            LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(6) })
+        secondary.addView(secondaryButton("手动添加") { showAddDialog() },
+            LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = dp(6) })
+        quickCard.addView(secondary)
+        content.addView(quickCard)
+
+        content.addView(sectionTitle("实时预览", "自动识别摄像头独立镜头数量，并按通道自动填充画面；最多同时显示三路"))
+        previewGrid = GridLayout(this).apply { columnCount = 2; rowCount = 2; setBackgroundColor(Color.BLACK) }
+        repeat(3) { index ->
+            val view = PlayerView(this).apply { useController = true; setBackgroundColor(Color.BLACK) }
+            previewViews += view
+            previewGrid.addView(view, GridLayout.LayoutParams().apply {
+                width = 0; height = dp(132)
+                columnSpec = GridLayout.spec(index % 2, 1, 1f)
+                rowSpec = GridLayout.spec(index / 2)
+                setMargins(dp(2), dp(2), dp(2), dp(2))
+            })
+        }
+        previewGrid.addView(TextView(this).apply {
+            text = "备用画面"; gravity = Gravity.CENTER; setTextColor(Color.LTGRAY)
+            textSize = 12f; setBackgroundColor(Color.rgb(25, 32, 40))
+        }, GridLayout.LayoutParams().apply {
+            width = 0; height = dp(132); columnSpec = GridLayout.spec(1, 1, 1f)
+            rowSpec = GridLayout.spec(1); setMargins(dp(2), dp(2), dp(2), dp(2))
+        })
+        content.addView(previewGrid, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(8); bottomMargin = dp(18)
+        })
+
+        val deviceHeader = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; orientation = LinearLayout.HORIZONTAL }
+        deviceHeader.addView(TextView(this).apply {
+            text = "我的设备"; textSize = 18f; setTextColor(ink); setTypeface(null, android.graphics.Typeface.BOLD)
+        })
+        deviceHeader.addView(TextView(this).apply {
+            text = "  ${cameras.size} 台"; textSize = 12f; setTextColor(muted)
+        })
+        content.addView(deviceHeader)
+        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(list, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        content.addView(TextView(this).apply {
+            text = "远程观看目标：手机流量或异地 Wi-Fi 均可连接。当前构建仍需接入设备 P2P SDK 或边缘网关及信令/中继服务；仅有 UID 的 4G 摄像头不能直接远程播放。详见仓库 REMOTE-ARCHITECTURE.md。"
+            textSize = 12f; setTextColor(muted); setPadding(dp(4), dp(14), dp(4), 0)
+        })
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(root)
+    }
+
+    private fun card() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(16), dp(16), dp(16), dp(16))
+        setBackgroundColor(Color.WHITE)
+        elevation = dp(2).toFloat()
+    }
+
+    private fun sectionTitle(title: String, subtitle: String): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(18), 0, 0) }
+        box.addView(TextView(this).apply {
+            text = title; textSize = 18f; setTextColor(ink); setTypeface(null, android.graphics.Typeface.BOLD)
+        })
+        box.addView(TextView(this).apply {
+            text = subtitle; textSize = 12f; setTextColor(muted); setPadding(0, dp(3), 0, 0)
+        })
+        return box
+    }
+
+    private fun primaryButton(label: String, action: () -> Unit) = Button(this).apply {
+        text = label; isAllCaps = false; textSize = 15f; setTextColor(Color.WHITE)
+        setBackgroundTintList(android.content.res.ColorStateList.valueOf(blue))
+        setOnClickListener { action() }
+    }
+
+    private fun secondaryButton(label: String, action: () -> Unit) = Button(this).apply {
+        text = label; isAllCaps = false; textSize = 13f; setTextColor(ink)
+        setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(231, 239, 247)))
+        setOnClickListener { action() }
+    }
+
+    private fun startQrScan() {
+        val options = ScanOptions().apply {
+            setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            setPrompt("请扫描摄像头机身二维码")
+            setBeepEnabled(false)
+            setOrientationLocked(true)
+            setCaptureActivity(PortraitCaptureActivity::class.java)
+        }
+        qrLauncher.launch(options)
+    }
+
+    private fun handleQrResult(raw: String) {
+        val value = raw.trim()
+        var name = ""
+        var host = ""
+        var stream = ""
+        var uid = ""
+        try {
+            if (value.startsWith("{")) {
+                val json = JSONObject(value)
+                name = json.firstString("name", "deviceName", "devName")
+                host = json.firstString("ip", "host", "address")
+                stream = json.firstString("rtsp", "rtspUrl", "streamUrl", "url")
+                uid = json.firstString("deviceId", "uid", "sn", "serial", "serialNumber")
+            }
+        } catch (_: Exception) { }
+
+        if (stream.startsWith("rtsp://", true)) { saveCamera(name, stream, host, uid); return }
+        if (value.startsWith("rtsp://", true)) { saveCamera(name, value, ""); return }
+        if (host.isBlank() && looksLikeHost(value)) host = value
+        if (host.isBlank() && (value.startsWith("http://") || value.startsWith("https://"))) {
+            host = try { URI(value).host ?: "" } catch (_: Exception) { "" }
+        }
+        if (host.isNotBlank()) {
+            showAddDialog(prefillName = name, prefillHost = host)
+            return
+        }
+
+        val id = uid.ifBlank { value.take(160) }
+        AlertDialog.Builder(this).setTitle("已识别摄像头二维码")
+            .setMessage("识别内容：\n$id\n\n二维码没有提供可直接连接的局域网 IP 或 RTSP 地址。若它是 4G 摄像头 UID/序列号，当前本地直连版无法仅凭 UID 建立厂商 P2P 连接。")
+            .setPositiveButton("手动配置连接") { _, _ -> showAddDialog(prefillName = name) }
+            .setNegativeButton("关闭", null).show()
+    }
+
+    private fun JSONObject.firstString(vararg keys: String): String {
+        for (key in keys) {
+            val v = optString(key).trim()
+            if (v.isNotBlank() && v != "null") return v
+        }
+        return ""
+    }
+
+    private fun looksLikeHost(value: String): Boolean {
+        val v = value.removePrefix("http://").removePrefix("https://").substringBefore("/")
+        return v.matches(Regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}(:[0-9]{1,5})?$")) ||
+            v.matches(Regex("^[a-zA-Z0-9.-]+(:[0-9]{1,5})?$"))
+    }
+
+    private fun showAddDialog(prefillName: String = "", prefillHost: String = "", prefillUrl: String = "") {
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(8), dp(22), 0) }
+        val name = EditText(this).apply { hint = "设备名称，例如：客厅摄像头"; setText(prefillName) }
+        val host = EditText(this).apply { hint = "摄像头局域网 IP"; setText(prefillHost); setSingleLine(true) }
+        val rtsp = EditText(this).apply {
+            hint = "完整 RTSP 地址，例如 rtsp://192.168.1.10:554/stream1"
+            setText(prefillUrl); setSingleLine(true)
+        }
+        panel.addView(name); panel.addView(host); panel.addView(rtsp)
+        AlertDialog.Builder(this).setTitle("添加本地摄像头")
+            .setMessage("请输入摄像头的 RTSP 视频流地址。二维码或 ONVIF 搜索得到的 IP/服务地址不一定是视频流地址，请勿猜测通道路径。")
+            .setView(panel).setNegativeButton("取消", null)
+            .setPositiveButton("保存") { _, _ ->
+                val url = rtsp.text.toString().trim()
+                if (!url.startsWith("rtsp://", true)) {
+                    Toast.makeText(this, "请填写完整的 rtsp:// 视频流地址", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                saveCamera(name.text.toString(), url, host.text.toString().trim())
+            }.show()
+    }
+
+    private fun saveCamera(name: String, url: String, suppliedHost: String, deviceId: String = "") {
+        if (!url.startsWith("rtsp://", true)) {
+            Toast.makeText(this, "不是有效的 RTSP 地址", Toast.LENGTH_LONG).show(); return
+        }
+        val host = suppliedHost.ifBlank { try { URI(url).host ?: "未知设备" } catch (_: Exception) { "未知设备" } }
+        val existing = cameras.firstOrNull { it.rtspUrl == url }
+        if (existing != null) {
+            val index = cameras.indexOf(existing)
+            cameras[index] = existing.copy(
+                name = name.ifBlank { existing.name },
+                host = host,
+                deviceId = deviceId.ifBlank { existing.deviceId }
+            )
+        } else {
+            cameras += CameraItem(UUID.randomUUID().toString(), name.ifBlank { host }, url, host, deviceId)
+        }
+        store.save(cameras)
+        renderCameras()
+        Toast.makeText(this, "摄像头已保存", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun renderCameras() {
+        list.removeAllViews()
+        if (cameras.isEmpty()) {
+            val empty = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                setPadding(dp(18), dp(22), dp(18), dp(22)); setBackgroundColor(Color.WHITE)
+            }
+            empty.addView(TextView(this).apply {
+                text = "还没有添加摄像头"; textSize = 16f; setTextColor(ink)
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            })
+            empty.addView(TextView(this).apply {
+                text = "扫码添加、搜索局域网设备，或手动填写 RTSP 地址"
+                textSize = 12f; setTextColor(muted); setPadding(0, dp(6), 0, 0)
+            })
+            list.addView(empty); return
+        }
+        cameras.forEach { camera ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(12), dp(14), dp(12))
+                setBackgroundColor(Color.WHITE); elevation = dp(1).toFloat()
+            }
+            val titleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            titleRow.addView(TextView(this).apply {
+                text = camera.name; textSize = 16f; setTextColor(ink); setTypeface(null, android.graphics.Typeface.BOLD)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            titleRow.addView(TextView(this).apply {
+                text = "本地设备"; textSize = 10f; setTextColor(Color.rgb(28, 130, 90))
+                setPadding(dp(7), dp(4), dp(7), dp(4)); setBackgroundColor(Color.rgb(229, 246, 238))
+            })
+            row.addView(titleRow)
+            row.addView(TextView(this).apply {
+                text = if (camera.deviceId.isBlank()) camera.host else "${camera.host}  ·  ID: ${camera.deviceId}"
+                textSize = 12f; setTextColor(muted); setPadding(0, dp(4), 0, dp(8))
+            })
+            val slots = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            (0..2).forEach { slot ->
+                slots.addView(secondaryButton("画面 ${slot + 1}") { playInSlot(camera, slot) },
+                    LinearLayout.LayoutParams(0, dp(38), 1f).apply { if (slot > 0) marginStart = dp(4) })
+            }
+            row.addView(slots)
+            val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            actions.addView(secondaryButton("分享连接") { confirmShare(camera) },
+                LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(4) })
+            actions.addView(secondaryButton("删除") {
+                cameras.removeAll { it.id == camera.id }
+                previewCameraIds.indices.forEach { slot ->
+                    if (previewCameraIds[slot] == camera.id) {
+                        previewCameraIds[slot] = null
+                        previewPlayers[slot]?.release()
+                        previewPlayers[slot] = null
+                        previewViews[slot].player = null
+                    }
+                }
+                store.save(cameras)
+                store.savePreviewSlots(previewCameraIds)
+                renderCameras()
+            }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginStart = dp(4) })
+            row.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+            list.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        }
+    }
+
+    private fun discoverOnvif() {
+        Toast.makeText(this, "正在搜索局域网 ONVIF 设备…", Toast.LENGTH_SHORT).show()
+        OnvifDiscovery.discover(this) { endpoints ->
+            runOnUiThread {
+                if (endpoints.isEmpty()) {
+                    AlertDialog.Builder(this).setMessage("没有发现 ONVIF 设备。请确认手机和摄像头在同一局域网，并允许 Wi-Fi 组播。")
+                        .setPositiveButton("知道了", null).show()
+                } else {
+                    AlertDialog.Builder(this).setTitle("发现 ${endpoints.size} 个 ONVIF 服务")
+                        .setItems(endpoints.toTypedArray()) { _, which ->
+                            showOnvifCredentials(endpoints[which])
+                        }.setNegativeButton("关闭", null).show()
+                }
+            }
+        }
+    }
+
+    private fun showOnvifCredentials(endpoint: String) {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(8), dp(22), 0)
+        }
+        val username = EditText(this).apply {
+            hint = "摄像头 ONVIF 用户名（可留空尝试匿名）"
+            setSingleLine(true)
+        }
+        val password = EditText(this).apply {
+            hint = "摄像头密码"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+        }
+        panel.addView(username)
+        panel.addView(password)
+        AlertDialog.Builder(this).setTitle("获取 ONVIF 视频流")
+            .setMessage("$endpoint\n\n输入摄像头本地 ONVIF 账户。账号仅保存在本机加密存储中，不会发送到任何厂商云服务。")
+            .setView(panel).setNegativeButton("取消", null)
+            .setPositiveButton("连接并获取视频流") { _, _ ->
+                val user = username.text.toString().trim()
+                val pass = password.text.toString()
+                Toast.makeText(this, "正在读取设备媒体配置…", Toast.LENGTH_SHORT).show()
+                Thread {
+                    try {
+                        val stream = OnvifClient.getStreamUri(endpoint, user, pass)
+                        val playbackUri = if (user.isNotBlank() && URI(stream.rtspUri).userInfo == null) {
+                            val encodedUser = java.net.URLEncoder.encode(user, "UTF-8")
+                            val encodedPass = java.net.URLEncoder.encode(pass, "UTF-8")
+                            stream.rtspUri.replace("://", "://$encodedUser:$encodedPass@")
+                        } else stream.rtspUri
+                        runOnUiThread {
+                            saveCamera("ONVIF 摄像头", playbackUri, try { URI(endpoint).host ?: "" } catch (_: Exception) { "" })
+                            Toast.makeText(this, "已获取 RTSP 地址（Profile: ${stream.profileToken}）", Toast.LENGTH_LONG).show()
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread {
+                            AlertDialog.Builder(this).setTitle("ONVIF 获取失败")
+                                .setMessage(e.message ?: "未知错误")
+                                .setPositiveButton("重试", null).show()
+                        }
+                    }
+                }.start()
+            }.show()
+    }
+
+    private fun playInSlot(camera: CameraItem, slot: Int) {
+        previewCameraIds[slot] = camera.id
+        store.savePreviewSlots(previewCameraIds)
+        previewPlayers[slot]?.release()
+        previewPlayers[slot] = ExoPlayer.Builder(this).build().also { exo ->
+            previewViews[slot].player = exo
+            exo.addListener(object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    Toast.makeText(this@MainActivity, "${camera.name} 播放失败：${error.errorCodeName}", Toast.LENGTH_LONG).show()
+                }
+            })
+            exo.setMediaItem(MediaItem.fromUri(camera.rtspUrl))
+            exo.prepare()
+            exo.playWhenReady = true
+        }
+    }
+
+    private fun restoreSavedPreviewSlots() {
+        previewCameraIds.forEachIndexed { slot, cameraId ->
+            if (previewPlayers[slot] == null && cameraId != null) {
+                cameras.firstOrNull { it.id == cameraId }?.let { playInSlot(it, slot) }
+            }
+        }
+    }
+
+    private fun releasePlayers() {
+        previewViews.forEach { it.player = null }
+        previewPlayers.forEachIndexed { index, exo -> exo?.release(); previewPlayers[index] = null }
+    }
+
+    private fun decodeGalleryQr(uri: Uri) {
+        Toast.makeText(this, "正在识别相册二维码…", Toast.LENGTH_SHORT).show()
+        Thread {
+            try {
+                val decoded = GalleryQrScanner.decode(this, uri)
+                runOnUiThread { handleQrResult(decoded) }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    AlertDialog.Builder(this).setTitle("没有识别到二维码")
+                        .setMessage(e.message ?: "请换一张清晰、完整的二维码图片")
+                        .setPositiveButton("知道了", null).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun sharePayload(camera: CameraItem): String = JSONObject()
+        .put("app", "qianniao-lite").put("version", 1)
+        .put("name", camera.name).put("host", camera.host)
+        .put("deviceId", camera.deviceId).put("rtsp", camera.rtspUrl).toString()
+
+    private fun confirmShare(camera: CameraItem) {
+        AlertDialog.Builder(this).setTitle("分享摄像头连接")
+            .setMessage("分享内容包含 RTSP 地址；如果地址内含用户名和密码，接收者也会获得这些凭据。请只分享给可信任的人。分享不经过千鸟物联云。")
+            .setPositiveButton("继续") { _, _ ->
+                AlertDialog.Builder(this).setTitle("选择分享方式")
+                    .setItems(arrayOf("手机号短信分享", "微信二维码分享", "系统分享（微信、短信等应用）")) { _, which ->
+                        when (which) {
+                            0 -> shareToPhoneNumber(camera)
+                            1 -> showConnectionQr(camera)
+                            else -> shareConnectionText(camera)
+                        }
+                    }.show()
+            }.setNegativeButton("取消", null).show()
+    }
+
+    private fun shareToPhoneNumber(camera: CameraItem) {
+        val phone = EditText(this).apply {
+            hint = "输入接收方手机号"
+            inputType = android.text.InputType.TYPE_CLASS_PHONE
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(this).setTitle("通过手机号分享")
+            .setMessage("将打开系统短信编辑界面，由你确认并发送。")
+            .setView(phone)
+            .setPositiveButton("打开短信") { _, _ ->
+                val number = phone.text.toString().trim()
+                if (number.isBlank()) {
+                    Toast.makeText(this, "请填写手机号", Toast.LENGTH_SHORT).show()
+                } else {
+                    val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number")).apply {
+                        putExtra("sms_body", "千鸟物联 Lite 摄像头连接配置：\n" + sharePayload(camera))
+                    }
+                    try { startActivity(intent) }
+                    catch (_: Exception) { Toast.makeText(this, "设备没有可用的短信应用", Toast.LENGTH_LONG).show() }
+                }
+            }.setNegativeButton("取消", null).show()
+    }
+
+    private fun shareConnectionText(camera: CameraItem) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "摄像头连接：${camera.name}")
+            putExtra(Intent.EXTRA_TEXT, "千鸟物联 Lite 连接配置：\n" + sharePayload(camera))
+        }
+        startActivity(Intent.createChooser(intent, "分享摄像头连接"))
+    }
+
+    private fun showConnectionQr(camera: CameraItem) {
+        try {
+            val matrix = QRCodeWriter().encode(sharePayload(camera), BarcodeFormat.QR_CODE, 800, 800,
+                mapOf(EncodeHintType.MARGIN to 2))
+            val bitmap = Bitmap.createBitmap(800, 800, Bitmap.Config.ARGB_8888)
+            for (x in 0 until 800) for (y in 0 until 800) {
+                bitmap.setPixel(x, y, if (matrix[x, y]) Color.BLACK else Color.WHITE)
+            }
+            val image = ImageView(this).apply {
+                setImageBitmap(bitmap); adjustViewBounds = true
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+            }
+            AlertDialog.Builder(this).setTitle("摄像头连接二维码")
+                .setMessage("对方可用千鸟物联 Lite 扫码或从相册导入。二维码可能包含账号密码，请勿公开发布。")
+                .setView(image)
+                .setPositiveButton("分享二维码图片") { _, _ -> shareQrImage(bitmap, camera.name) }
+                .setNeutralButton("分享文字") { _, _ -> shareConnectionText(camera) }
+                .setNegativeButton("关闭", null).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "生成二维码失败：${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun shareQrImage(bitmap: Bitmap, name: String) {
+        try {
+            val directory = File(cacheDir, "camera-share").apply { mkdirs() }
+            val file = File(directory, "camera-connection.png")
+            FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            val uri = FileProvider.getUriForFile(this, "${applicationId}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"; putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_TEXT, "摄像头连接二维码：${name}（使用千鸟物联 Lite 扫描导入）")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, "分享二维码到微信或其他应用"))
+        } catch (e: Exception) {
+            Toast.makeText(this, "分享二维码失败：${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::store.isInitialized && previewViews.isNotEmpty()) restoreSavedPreviewSlots()
+    }
+
+    override fun onStop() { super.onStop(); releasePlayers() }
+    override fun onDestroy() { releasePlayers(); super.onDestroy() }
+}
