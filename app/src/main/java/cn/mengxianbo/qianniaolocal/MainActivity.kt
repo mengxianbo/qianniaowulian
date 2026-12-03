@@ -24,6 +24,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.ui.PlayerView
 import com.journeyapps.barcodescanner.CaptureActivity
 import com.journeyapps.barcodescanner.ScanContract
@@ -679,17 +680,36 @@ class MainActivity : AppCompatActivity() {
         updatePreviewGridLayout()
         savePreviewBindings()
         previewPlayers[slot]?.release()
-        previewPlayers[slot] = ExoPlayer.Builder(this).build().also { exo ->
-            previewViews[slot].player = exo
-            exo.addListener(object : Player.Listener {
-                override fun onPlayerError(error: PlaybackException) {
-                    Toast.makeText(this@MainActivity, "${camera.name} ${channel.name} 播放失败：${error.errorCodeName}", Toast.LENGTH_LONG).show()
+
+        // Many cameras/NVRs block RTP-over-UDP. Try the normal RTSP transport first,
+        // then retry once over interleaved RTP/TCP if the first attempt fails.
+        var tcpFallbackAttempted = false
+        val exo = ExoPlayer.Builder(this).build()
+        previewPlayers[slot] = exo
+        previewViews[slot].player = exo
+        exo.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                if (!tcpFallbackAttempted) {
+                    tcpFallbackAttempted = true
+                    Toast.makeText(this@MainActivity, "${camera.name}：UDP 播放失败，正在切换 RTSP-TCP 重试…", Toast.LENGTH_LONG).show()
+                    exo.stop()
+                    val tcpSource = RtspMediaSource.Factory()
+                        .setForceUseRtpTcp(true)
+                        .createMediaSource(MediaItem.fromUri(channel.rtspUrl))
+                    exo.setMediaSource(tcpSource)
+                    exo.prepare()
+                    exo.playWhenReady = true
+                } else {
+                    val detail = error.cause?.message ?: error.message ?: error.errorCodeName
+                    Toast.makeText(this@MainActivity,
+                        "${camera.name} ${channel.name} 播放失败（UDP/TCP 均失败）：${error.errorCodeName}；${detail.take(120)}",
+                        Toast.LENGTH_LONG).show()
                 }
-            })
-            exo.setMediaItem(MediaItem.fromUri(channel.rtspUrl))
-            exo.prepare()
-            exo.playWhenReady = true
-        }
+            }
+        })
+        exo.setMediaItem(MediaItem.fromUri(channel.rtspUrl))
+        exo.prepare()
+        exo.playWhenReady = true
     }
 
     private fun restoreSavedPreviewSlots() {
