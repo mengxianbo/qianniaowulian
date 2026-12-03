@@ -505,7 +505,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Hide embedded RTSP credentials in dialogs; the actual URI remains in encrypted local storage. */
     private fun maskRtspCredentials(uri: String): String =
-        uri.replace(Regex("(?i)(rtsp://)[^/@]+@"), "$1***@")
+        uri.replace(Regex("(?i)(rtsp://)[^/@]+@")) { match -> match.groupValues[1] + "***@" }
 
     private fun saveCameraChannels(name: String, host: String, channels: List<CameraChannel>) {
         if (channels.isEmpty()) {
