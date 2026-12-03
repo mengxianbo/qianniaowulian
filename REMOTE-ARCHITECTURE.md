@@ -152,3 +152,11 @@ Phone-number sharing opens the user's SMS application with a prefilled message; 
 ## Multiple camera devices and mixed live preview
 
 The encrypted local camera store supports multiple independently paired camera devices. Each device retains its own identity, host, RTSP endpoint, and detected ONVIF channels. The three live-preview slots are shared across all paired devices, so a user can display channels from different devices together (for example, two channels from camera A and one from camera B). Auto-assignment preserves slots already occupied by other devices and fills only free slots; it does not silently replace another camera. If all three slots are occupied, additional channels remain saved in the device list and can be selected after a slot is freed. Device records and slot-to-device/channel bindings persist locally across app restarts.
+
+
+## 2026-12-03 mobile network awareness increment
+
+- The Android app now observes the system default network using `ConnectivityManager.registerDefaultNetworkCallback`.
+- The header displays whether the active route is Wi-Fi, cellular/SIM, Ethernet, another network, or offline, and updates when Android changes the default route.
+- This is network detection and UI status only. It does not yet establish P2P sessions, run STUN checks, negotiate WebRTC, allocate TURN credentials, or relay camera media. The UI explicitly reports that the remote P2P service is not yet connected.
+- The app continues to retain paired camera records and preview assignments locally. Existing RTSP playback is not yet guaranteed to migrate a live RTSP socket between networks; reconnect behavior and transport-specific network binding remain follow-up work.
