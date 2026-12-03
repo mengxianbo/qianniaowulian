@@ -139,3 +139,11 @@ Do not label a camera as compatible until it has been tested against a real devi
 - Share payload contains the RTSP URL and may contain embedded credentials. It is shown with a warning and must only be sent to trusted recipients. No vendor cloud is used.
 
 Phone-number sharing opens the user's SMS application with a prefilled message; the user confirms sending. WeChat delivery uses Android's system share sheet with the QR image. The app cannot silently send SMS or force a particular WeChat account.
+
+## Automatic multi-view channel detection
+
+- ONVIF Media profiles are enumerated when pairing a device. The app reads each profile's VideoSourceConfiguration / SourceToken and treats distinct source tokens as independent camera views.
+- Profiles that reference the same video source (for example main-stream and sub-stream quality profiles) are grouped as one view to avoid falsely counting a single lens twice.
+- Each detected source gets its own RTSP URI and is saved under the paired camera record. Up to three detected views are automatically assigned to the three preview panes; the selected channel index is persisted and restored.
+- Devices that do not expose ONVIF VideoSource tokens are conservatively treated as one view. A proprietary multi-lens camera may require its documented local API or protocol support; the app cannot infer hidden channels from an arbitrary single RTSP URL.
+- The preview grid hides unused panes. Detection depends on the camera exposing distinct sources through ONVIF and on the camera firmware permitting RTSP access to each source.
