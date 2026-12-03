@@ -146,7 +146,7 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.rgb(15, 34, 52))
         }
         header.addView(TextView(this).apply {
-            text = "千鸟物联 Lite"; textSize = 23f; setTextColor(Color.WHITE)
+            text = "监控系统"; textSize = 23f; setTextColor(Color.WHITE)
             setTypeface(null, android.graphics.Typeface.BOLD)
         })
         header.addView(TextView(this).apply {
@@ -259,32 +259,109 @@ class MainActivity : AppCompatActivity() {
         var host = ""
         var stream = ""
         var uid = ""
+        var channels = emptyList<CameraChannel>()
         try {
             if (value.startsWith("{")) {
                 val json = JSONObject(value)
-                name = json.firstString("name", "deviceName", "devName")
-                host = json.firstString("ip", "host", "address")
-                stream = json.firstString("rtsp", "rtspUrl", "streamUrl", "url")
-                uid = json.firstString("deviceId", "uid", "sn", "serial", "serialNumber")
+                name = json.firstString("name", "deviceName", "devName", "cameraName", "title")
+                host = json.firstString("ip", "host", "address", "ipAddress", "lanIp")
+                stream = json.firstString("rtsp", "rtspUrl", "streamUrl", "videoUrl", "url")
+                uid = json.firstString("deviceId", "uid", "sn", "serial", "serialNumber", "deviceCode")
+                val array = json.optJSONArray("channels") ?: json.optJSONArray("streams")
+                if (array != null) {
+                    channels = (0 until array.length()).mapNotNull { index ->
+                        val item = array.optJSONObject(index) ?: return@mapNotNull null
+                        val uri = item.firstString("rtsp", "rtspUrl", "url", "streamUrl")
+                        if (!uri.startsWith("rtsp://", true)) return@mapNotNull null
+                        CameraChannel(
+                            item.firstString("id", "channelId", "token").ifBlank { "qr-$index" },
+                            item.firstString("name", "channelName", "title").ifBlank { "画面 ${index + 1}" },
+                            uri,
+                            item.firstString("profileToken"),
+                            item.firstString("sourceToken")
+                        )
+                    }
+                }
             }
         } catch (_: Exception) { }
 
-        if (stream.startsWith("rtsp://", true)) { saveCamera(name, stream, host, uid); return }
-        if (value.startsWith("rtsp://", true)) { saveCamera(name, value, ""); return }
-        if (host.isBlank() && looksLikeHost(value)) host = value
-        if (host.isBlank() && (value.startsWith("http://") || value.startsWith("https://"))) {
-            host = try { URI(value).host ?: "" } catch (_: Exception) { "" }
+        // Some manufacturers encode a plain RTSP URI inside a longer QR payload.
+        if (stream.isBlank()) {
+            stream = Regex("rtsp://[^\\s\\\"'<>]+", RegexOption.IGNORE_CASE)
+                .find(value)?.value?.trimEnd(',', ';', ')', ']') ?: ""
         }
+        if (stream.startsWith("rtsp://", true) && channels.isEmpty()) {
+            saveCamera(name, stream, host, uid)
+            return
+        }
+        if (channels.isNotEmpty()) {
+            val resolvedHost = host.ifBlank {
+                try { URI(channels.first().rtspUrl).host ?: "" } catch (_: Exception) { "" }
+            }
+            saveCameraChannels(name.ifBlank { "二维码摄像头" }, resolvedHost, channels)
+            return
+        }
+        if (value.startsWith("rtsp://", true)) {
+            saveCamera(name, value, "", uid)
+            return
+        }
+        if (host.isBlank() && looksLikeHost(value)) host = value
         if (host.isNotBlank()) {
-            showAddDialog(prefillName = name, prefillHost = host)
+            connectQrHost(host, name, uid)
             return
         }
 
         val id = uid.ifBlank { value.take(160) }
-        AlertDialog.Builder(this).setTitle("已识别摄像头二维码")
-            .setMessage("识别内容：\n$id\n\n二维码没有提供可直接连接的局域网 IP 或 RTSP 地址。若它是 4G 摄像头 UID/序列号，当前本地直连版无法仅凭 UID 建立厂商 P2P 连接。")
-            .setPositiveButton("手动配置连接") { _, _ -> showAddDialog(prefillName = name) }
-            .setNegativeButton("关闭", null).show()
+        AlertDialog.Builder(this).setTitle("已识别设备二维码")
+            .setMessage("设备信息：\\n${id}\\n\\n二维码没有提供可直接播放的 RTSP 地址或可访问的 ONVIF 服务地址。若这是厂商云/P2P 的 UID，需要对应品牌的公开 SDK 或 API 才能自动连接。")
+            .setPositiveButton("知道了", null)
+            .setNeutralButton("手动添加 RTSP") { _, _ -> showAddDialog(prefillName = name) }
+            .show()
+    }
+
+    /** Try ONVIF discovery for the QR's IP; ask for credentials only if anonymous access fails. */
+    private fun connectQrHost(host: String, name: String, uid: String) {
+        Toast.makeText(this, "正在识别设备 $host 并尝试自动连接…", Toast.LENGTH_LONG).show()
+        OnvifDiscovery.discover(this) { endpoints ->
+            val matching = endpoints.firstOrNull { endpoint ->
+                try { URI(endpoint).host.equals(host.substringBefore(':').removePrefix("[").removeSuffix("]"), true) }
+                catch (_: Exception) { false }
+            }
+            runOnUiThread {
+                if (matching == null) {
+                    AlertDialog.Builder(this).setTitle("已识别设备 IP")
+                        .setMessage("$host\\n没有发现可用的 ONVIF 服务。设备可能使用厂商私有协议，或手机当前不在摄像头局域网。")
+                        .setPositiveButton("重试搜索") { _, _ -> connectQrHost(host, name, uid) }
+                        .setNeutralButton("手动填写 RTSP") { _, _ -> showAddDialog(prefillName = name, prefillHost = host) }
+                        .setNegativeButton("取消", null).show()
+                } else {
+                    tryQrOnvif(matching, host, name, uid)
+                }
+            }
+        }
+    }
+
+    private fun tryQrOnvif(endpoint: String, host: String, name: String, uid: String) {
+        Thread {
+            try {
+                val streams = OnvifClient.getStreamUris(endpoint, "", "")
+                val channels = streams.mapIndexed { index, stream ->
+                    CameraChannel(
+                        stream.sourceToken.ifBlank { stream.profileToken },
+                        "镜头 ${index + 1}",
+                        stream.rtspUri,
+                        stream.profileToken,
+                        stream.sourceToken
+                    )
+                }
+                runOnUiThread {
+                    saveCameraChannels(name.ifBlank { "ONVIF 摄像头" }, host, channels)
+                    Toast.makeText(this, "已自动连接并保存设备 ${uid.takeIf { it.isNotBlank() }?.let { "($it)" } ?: ""}", Toast.LENGTH_LONG).show()
+                }
+            } catch (_: Exception) {
+                runOnUiThread { showOnvifCredentials(endpoint) }
+            }
+        }.start()
     }
 
     private fun JSONObject.firstString(vararg keys: String): String {
