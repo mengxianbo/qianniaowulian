@@ -644,7 +644,7 @@ class MainActivity : AppCompatActivity() {
             val directory = File(cacheDir, "camera-share").apply { mkdirs() }
             val file = File(directory, "camera-connection.png")
             FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            val uri = FileProvider.getUriForFile(this, "${applicationId}.fileprovider", file)
+            val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "image/png"; putExtra(Intent.EXTRA_STREAM, uri)
                 putExtra(Intent.EXTRA_TEXT, "摄像头连接二维码：${name}（使用千鸟物联 Lite 扫描导入）")
