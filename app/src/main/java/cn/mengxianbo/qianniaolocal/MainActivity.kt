@@ -104,7 +104,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun discoverOnvif() {
         Toast.makeText(this, "正在搜索局域网 ONVIF 设备…", Toast.LENGTH_SHORT).show()
-        OnvifDiscovery.discover { endpoints ->
+        OnvifDiscovery.discover(this) { endpoints ->
             runOnUiThread {
                 if (endpoints.isEmpty()) {
                     AlertDialog.Builder(this).setMessage("没有发现 ONVIF 设备。请确认手机和摄像头在同一局域网，并允许 Wi-Fi 组播。也可以手动填写 RTSP 地址。")
