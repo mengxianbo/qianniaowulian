@@ -6,10 +6,7 @@ import androidx.security.crypto.MasterKey
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Stores paired camera records and three preview-slot bindings locally.
- * RTSP credentials/URLs and identifiers are encrypted at rest.
- */
+/** Encrypted local storage for paired cameras, detected channels and preview slots. */
 class CameraStore(context: Context) {
     private val prefs = EncryptedSharedPreferences.create(
         context, "local_camera_store",
@@ -23,12 +20,24 @@ class CameraStore(context: Context) {
         val array = try { JSONArray(prefs.getString("cameras", "[]")) } catch (_: Exception) { JSONArray() }
         for (i in 0 until array.length()) {
             val o = array.optJSONObject(i) ?: continue
+            val savedChannels = o.optJSONArray("channels") ?: JSONArray()
+            val channels = (0 until savedChannels.length()).mapNotNull { index ->
+                val ch = savedChannels.optJSONObject(index) ?: return@mapNotNull null
+                CameraChannel(
+                    ch.optString("id", "channel-$index"),
+                    ch.optString("name", "Channel ${index + 1}"),
+                    ch.optString("rtsp"),
+                    ch.optString("profileToken"),
+                    ch.optString("sourceToken")
+                )
+            }
             result += CameraItem(
                 o.optString("id"),
                 o.optString("name"),
                 o.optString("rtsp"),
                 o.optString("host"),
-                o.optString("deviceId")
+                o.optString("deviceId"),
+                channels
             )
         }
         return result
@@ -37,12 +46,22 @@ class CameraStore(context: Context) {
     fun save(items: List<CameraItem>) {
         val array = JSONArray()
         items.forEach { item ->
+            val channels = JSONArray()
+            item.channels.forEach { channel ->
+                channels.put(JSONObject()
+                    .put("id", channel.id)
+                    .put("name", channel.name)
+                    .put("rtsp", channel.rtspUrl)
+                    .put("profileToken", channel.profileToken)
+                    .put("sourceToken", channel.sourceToken))
+            }
             array.put(JSONObject()
                 .put("id", item.id)
                 .put("name", item.name)
                 .put("rtsp", item.rtspUrl)
                 .put("host", item.host)
-                .put("deviceId", item.deviceId))
+                .put("deviceId", item.deviceId)
+                .put("channels", channels))
         }
         prefs.edit().putString("cameras", array.toString()).apply()
     }
