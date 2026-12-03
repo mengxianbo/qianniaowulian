@@ -41,6 +41,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var qrLauncher: ActivityResultLauncher<ScanOptions>
     private lateinit var galleryLauncher: ActivityResultLauncher<String>
     private val cameras = mutableListOf<CameraItem>()
+    private val previewCameraIds = mutableListOf<String?>(null, null, null)
     private val ink = Color.rgb(24, 39, 54)
     private val muted = Color.rgb(111, 126, 140)
     private val blue = Color.rgb(28, 112, 210)
