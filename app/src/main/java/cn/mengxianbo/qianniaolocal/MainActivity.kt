@@ -113,6 +113,29 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun compactPreviewSlots() {
+        val activeSlots = previewCameraIds.indices.filter { previewCameraIds[it] != null }
+        val ids = activeSlots.map { previewCameraIds[it]!! }
+        val channelIndexes = activeSlots.map { previewChannelIndexes[it] }
+        val players = activeSlots.map { previewPlayers.getOrNull(it) }
+        previewViews.forEach { it.player = null }
+        previewGrid.removeAllViews()
+        previewViews.clear()
+        previewPlayers.clear()
+        previewCameraIds.clear()
+        previewCameraIds.addAll(ids)
+        previewChannelIndexes.clear()
+        previewChannelIndexes.addAll(channelIndexes)
+        players.forEachIndexed { index, player ->
+            ensurePreviewSlot(index)
+            previewPlayers[index] = player
+            previewViews[index].player = player
+            previewViews[index].visibility = View.VISIBLE
+        }
+        updatePreviewGridLayout()
+        savePreviewBindings()
+    }
+
     private fun buildUi() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(page) }
         val header = LinearLayout(this).apply {
@@ -385,9 +408,8 @@ class MainActivity : AppCompatActivity() {
                         previewChannelIndexes[slot] = 0
                     }
                 }
-                updatePreviewGridLayout()
+                compactPreviewSlots()
                 store.save(cameras)
-                savePreviewBindings()
                 renderCameras()
             }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginStart = dp(4) })
             row.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
@@ -521,7 +543,7 @@ class MainActivity : AppCompatActivity() {
         // Add remaining channels to free slots, allowing mixed devices in the 3-up view.
         for (channelIndex in pending) {
             val freeSlot = previewCameraIds.indexOfFirst { it == null }
-            if (freeSlot < 0) break
+                .let { if (it >= 0) it else previewCameraIds.size }
             playInSlot(camera, freeSlot, channelIndex)
             added++
         }
