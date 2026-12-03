@@ -104,3 +104,28 @@
 - 测试账号、至少一台 4G 与一台 Wi-Fi 测试设备，以及 SDK 再分发许可。
 
 在拿到上述资料之前，项目可以完成通用 ONVIF/RTSP 路径、适配器接口、设备信息识别和 UI，但不能承诺“所有千鸟物联设备”均可远程播放。官方 App 的私有协议若未经授权，不应通过复制其登录凭据、绕过认证或调用未公开接口来实现兼容。
+## 2026-12-03 implementation status: ONVIF local streaming
+
+The Android client now has an initial standards-based ONVIF Media1 flow:
+
+1. WS-Discovery locates ONVIF NetworkVideoTransmitter services on the same LAN.
+2. The user enters the camera's local ONVIF username/password (anonymous access can be tried).
+3. The client calls Device GetCapabilities, reads the Media XAddr, then calls Media GetProfiles and GetStreamUri.
+4. The returned RTSP URI is stored in the app's encrypted local camera store and can be played with Media3 RTSP.
+
+Authentication currently implements WS-Security UsernameToken PasswordDigest. This is not universal: cameras requiring HTTP Digest authentication, proprietary SOAP extensions, nonstandard ONVIF behavior, or vendor-only APIs may still fail. ONVIF discovery is LAN multicast and normally does not cross routers/VLANs. A returned RTSP URI may also be reachable only from the same LAN.
+
+### Compatibility levels
+
+| Capability | Status |
+|---|---|
+| QR scanning and plain JSON/IP/RTSP parsing | Implemented, format-dependent |
+| ONVIF WS-Discovery | Implemented; same-LAN multicast |
+| ONVIF GetCapabilities / GetProfiles / GetStreamUri | Initial implementation; requires device testing |
+| RTSP playback | Implemented through Media3; codec/auth compatibility varies |
+| Camera PTZ / two-way audio / playback search / alarm events | Not implemented |
+| Vendor UID / encrypted QR / proprietary P2P | Not implemented; no private-key guessing |
+| Remote access through user-owned VPN or edge gateway | Architecture only; gateway not implemented |
+| Vendor-cloud-free remote access for arbitrary 4G CGNAT cameras | Not possible without device-side or site-gateway outbound connectivity |
+
+Do not label a camera as compatible until it has been tested against a real device model and firmware. The app does not send camera credentials to a vendor cloud; credentials and stream URLs are retained locally using Android encrypted preferences.
