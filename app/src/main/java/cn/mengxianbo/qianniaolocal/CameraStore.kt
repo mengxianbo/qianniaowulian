@@ -68,12 +68,12 @@ class CameraStore(context: Context) {
 
     fun loadPreviewSlots(): List<String?> {
         val array = try { JSONArray(prefs.getString("preview_slots", "[]")) } catch (_: Exception) { JSONArray() }
-        return (0..2).map { index -> array.optString(index).takeIf { it.isNotBlank() && it != "null" } }
+        return (0 until array.length()).map { index -> array.optString(index).takeIf { it.isNotBlank() && it != "null" } }
     }
 
     fun savePreviewSlots(slots: List<String?>) {
         val array = JSONArray()
-        (0..2).forEach { index -> array.put(slots.getOrNull(index) ?: JSONObject.NULL) }
+        slots.forEach { slot -> array.put(slot ?: JSONObject.NULL) }
         prefs.edit().putString("preview_slots", array.toString()).apply()
     }
 }
