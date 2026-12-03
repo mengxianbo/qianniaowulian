@@ -31,7 +31,7 @@ class MainActivity : AppCompatActivity() {
     private fun buildUi() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.rgb(244, 246, 248)) }
         root.addView(TextView(this).apply {
-            text = "千鸟物联 Lite\\n本地摄像头监控 · 无需云账号"
+            text = "千鸟物联 Lite\n本地摄像头监控 · 无需云账号"
             textSize = 20f
             setTextColor(Color.WHITE)
             setPadding(20, 22, 20, 20)
@@ -80,16 +80,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showAddDialog(prefillEndpoint: String? = null) {
+    private fun showAddDialog() {
         val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(22, 8, 22, 0) }
         val name = EditText(this).apply { hint = "设备名称，例如：客厅摄像头" }
         val rtsp = EditText(this).apply {
             hint = "RTSP 地址，例如 rtsp://192.168.1.10:554/stream1"; setSingleLine(true)
-            prefillEndpoint?.let { setText(it) }
         }
         panel.addView(name); panel.addView(rtsp)
         AlertDialog.Builder(this).setTitle("添加本地摄像头")
-            .setMessage("仅连接本地 RTSP 视频流。设备账号密码仍由摄像头验证。")
+            .setMessage("请输入摄像头的 RTSP 视频流地址。ONVIF 搜索结果是设备服务地址，不是 RTSP 地址。设备账号密码仍由摄像头验证。")
             .setView(panel).setNegativeButton("取消", null)
             .setPositiveButton("保存") { _, _ ->
                 val url = rtsp.text.toString().trim()
@@ -112,7 +111,13 @@ class MainActivity : AppCompatActivity() {
                         .setPositiveButton("知道了", null).show()
                 } else {
                     AlertDialog.Builder(this).setTitle("发现 ${endpoints.size} 个 ONVIF 服务")
-                        .setItems(endpoints.toTypedArray()) { _, which -> showAddDialog(endpoints[which]) }
+                        .setItems(endpoints.toTypedArray()) { _, which ->
+                            AlertDialog.Builder(this)
+                                .setTitle("ONVIF 服务地址")
+                                .setMessage(endpoints[which] + "\n\n这是 ONVIF 管理服务地址，不是视频流地址。下一阶段会实现 GetStreamUri 自动获取 RTSP。当前请从摄像头设置中获取 RTSP 地址。")
+                                .setPositiveButton("手动添加 RTSP") { _, _ -> showAddDialog() }
+                                .setNegativeButton("关闭", null).show()
+                        }
                         .setNegativeButton("关闭", null).show()
                 }
             }
