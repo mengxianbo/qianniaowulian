@@ -467,17 +467,42 @@ class MainActivity : AppCompatActivity() {
 
     private fun autoAssignCameraChannels(camera: CameraItem) {
         val channels = camera.playableChannels().take(3)
-        channels.forEachIndexed { slot, channel -> playInSlot(camera, slot, slot) }
-        for (slot in channels.size until 3) {
-            previewCameraIds[slot] = null
-            previewChannelIndexes[slot] = 0
-            previewPlayers[slot]?.release()
-            previewPlayers[slot] = null
-            previewViews[slot].player = null
-            previewViews[slot].visibility = View.GONE
+        // Keep this camera's existing slot positions; never evict another device.
+        val alreadyAssigned = previewCameraIds.indices.filter { previewCameraIds[it] == camera.id }
+        val assignedIndexes = alreadyAssigned.map { previewChannelIndexes[it] }.toMutableSet()
+        val pending = channels.indices.filter { it !in assignedIndexes }.toMutableList()
+        var added = 0
+
+        // Refresh channels already shown for this camera in-place.
+        alreadyAssigned.forEach { slot ->
+            val channelIndex = previewChannelIndexes[slot]
+            if (channelIndex in channels.indices) {
+                playInSlot(camera, slot, channelIndex)
+            } else {
+                previewCameraIds[slot] = null
+                previewChannelIndexes[slot] = 0
+                previewPlayers[slot]?.release()
+                previewPlayers[slot] = null
+                previewViews[slot].player = null
+                previewViews[slot].visibility = View.GONE
+            }
+        }
+
+        // Add remaining channels to free slots, allowing mixed devices in the 3-up view.
+        for (channelIndex in pending) {
+            val freeSlot = previewCameraIds.indexOfFirst { it == null }
+            if (freeSlot < 0) break
+            playInSlot(camera, freeSlot, channelIndex)
+            added++
         }
         savePreviewBindings()
-        Toast.makeText(this, "已自动分配 ${channels.size} 路画面", Toast.LENGTH_SHORT).show()
+        val visibleForCamera = previewCameraIds.count { it == camera.id }
+        val message = if (pending.size > added) {
+            "${camera.name}：已分配 $visibleForCamera 路，另外 ${pending.size - added} 路因预览窗口已满未分配"
+        } else {
+            "${camera.name}：已分配 $visibleForCamera 路画面"
+        }
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
     private fun savePreviewBindings() {
