@@ -35,6 +35,8 @@ import java.util.UUID
 class MainActivity : AppCompatActivity() {
     private lateinit var store: CameraStore
     private lateinit var list: LinearLayout
+    private lateinit var networkStatusView: TextView
+    private val networkRouteMonitor by lazy { NetworkRouteMonitor(this) }
     private lateinit var previewGrid: GridLayout
     private val previewViews = mutableListOf<PlayerView>()
     private val previewPlayers = mutableListOf<ExoPlayer?>()
@@ -148,9 +150,14 @@ class MainActivity : AppCompatActivity() {
             setTypeface(null, android.graphics.Typeface.BOLD)
         })
         header.addView(TextView(this).apply {
-            text = "本地直连 + 远程连接架构 · 4G / Wi-Fi"; textSize = 13f
+            text = "P2P 优先 · 中继兜底 · Wi-Fi / 4G / 5G"; textSize = 13f
             setTextColor(Color.rgb(190, 207, 222)); setPadding(0, dp(5), 0, 0)
         })
+        networkStatusView = TextView(this).apply {
+            text = "当前网络：检测中  |  远程链路：等待 P2P 服务接入"
+            textSize = 12f; setTextColor(Color.rgb(190, 207, 222)); setPadding(0, dp(7), 0, 0)
+        }
+        header.addView(networkStatusView)
         root.addView(header)
 
         val scroll = ScrollView(this)
@@ -730,11 +737,24 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        networkRouteMonitor.start { route ->
+            if (::networkStatusView.isInitialized) {
+                networkStatusView.text = "当前网络：$route  |  远程链路：P2P 优先（服务端尚未接入）"
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         if (::store.isInitialized && previewViews.isNotEmpty()) restoreSavedPreviewSlots()
     }
 
-    override fun onStop() { super.onStop(); releasePlayers() }
+    override fun onStop() {
+        networkRouteMonitor.stop()
+        super.onStop()
+        releasePlayers()
+    }
     override fun onDestroy() { releasePlayers(); super.onDestroy() }
 }
