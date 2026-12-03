@@ -37,7 +37,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var list: LinearLayout
     private lateinit var previewGrid: GridLayout
     private val previewViews = mutableListOf<PlayerView>()
-    private val previewPlayers = arrayOfNulls<ExoPlayer>(3)
+    private val previewPlayers = mutableListOf<ExoPlayer?>()
     private lateinit var qrLauncher: ActivityResultLauncher<ScanOptions>
     private lateinit var galleryLauncher: ActivityResultLauncher<String>
     private val cameras = mutableListOf<CameraItem>()
@@ -62,18 +62,56 @@ class MainActivity : AppCompatActivity() {
         cameras += store.load()
         previewCameraIds.clear()
         previewChannelIndexes.clear()
-        store.loadPreviewSlots().take(3).forEach { saved ->
+        store.loadPreviewSlots().forEach { saved ->
             val parts = saved?.split("::", limit = 2)
             previewCameraIds.add(parts?.getOrNull(0)?.takeIf { it.isNotBlank() })
             previewChannelIndexes.add(parts?.getOrNull(1)?.toIntOrNull() ?: 0)
         }
-        while (previewCameraIds.size < 3) previewCameraIds.add(null)
-        while (previewChannelIndexes.size < 3) previewChannelIndexes.add(0)
         buildUi()
         renderCameras()
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun previewColumnCount(activeCount: Int): Int = when {
+        activeCount <= 1 -> 1
+        activeCount <= 4 -> 2
+        activeCount <= 9 -> 3
+        else -> 4
+    }
+
+    private fun ensurePreviewSlot(index: Int) {
+        while (previewViews.size <= index) {
+            val slot = previewViews.size
+            val view = PlayerView(this).apply {
+                useController = true
+                setBackgroundColor(Color.BLACK)
+                visibility = if (previewCameraIds.getOrNull(slot) != null) View.VISIBLE else View.GONE
+            }
+            previewViews += view
+            previewPlayers += null
+            previewGrid.addView(view)
+        }
+        updatePreviewGridLayout()
+    }
+
+    private fun updatePreviewGridLayout() {
+        if (!::previewGrid.isInitialized) return
+        val activeCount = previewCameraIds.count { it != null }
+        previewGrid.visibility = if (activeCount == 0) View.GONE else View.VISIBLE
+        val columns = previewColumnCount(activeCount)
+        previewGrid.columnCount = columns
+        previewGrid.rowCount = maxOf(1, (previewViews.size + columns - 1) / columns)
+        previewViews.forEachIndexed { index, view ->
+            view.layoutParams = GridLayout.LayoutParams().apply {
+                width = 0
+                height = dp(if (activeCount == 1) 250 else 190)
+                columnSpec = GridLayout.spec(index % columns, 1, 1f)
+                rowSpec = GridLayout.spec(index / columns)
+                setMargins(dp(2), dp(2), dp(2), dp(2))
+            }
+        }
+    }
 
     private fun buildUi() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(page) }
@@ -119,18 +157,9 @@ class MainActivity : AppCompatActivity() {
         quickCard.addView(secondary)
         content.addView(quickCard)
 
-        content.addView(sectionTitle("实时预览", "自动识别摄像头独立镜头数量，并按通道自动填充画面；最多同时显示三路"))
-        previewGrid = GridLayout(this).apply { columnCount = 2; rowCount = 2; setBackgroundColor(Color.BLACK) }
-        repeat(3) { index ->
-            val view = PlayerView(this).apply { useController = true; setBackgroundColor(Color.BLACK); visibility = View.GONE }
-            previewViews += view
-            previewGrid.addView(view, GridLayout.LayoutParams().apply {
-                width = 0; height = dp(132)
-                columnSpec = GridLayout.spec(index % 2, 1, 1f)
-                rowSpec = GridLayout.spec(index / 2)
-                setMargins(dp(2), dp(2), dp(2), dp(2))
-            })
-        }
+        content.addView(sectionTitle("实时预览", "根据已分配的视频通道自动调整画面布局；支持多设备、多通道，数量较多时自动增加行列"))
+        previewGrid = GridLayout(this).apply { columnCount = 1; rowCount = 1; setBackgroundColor(Color.BLACK) }
+        previewCameraIds.indices.forEach { ensurePreviewSlot(it) }
         content.addView(previewGrid, LinearLayout.LayoutParams(-1, -2).apply {
             topMargin = dp(8); bottomMargin = dp(18)
         })
@@ -327,11 +356,11 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(if (channels.size > 1) Color.rgb(28, 130, 90) else muted)
                 setPadding(0, dp(2), 0, dp(6))
             })
-            row.addView(primaryButton("自动分配 ${minOf(channels.size, 3)} 路画面") {
+            row.addView(primaryButton("自动分配全部 ${channels.size} 路画面") {
                 autoAssignCameraChannels(camera)
             }, LinearLayout.LayoutParams(-1, dp(40)))
             val channelButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            channels.take(3).forEachIndexed { channelIndex, channel ->
+            channels.forEachIndexed { channelIndex, channel ->
                 channelButtons.addView(secondaryButton(channel.name) {
                     val targetSlot = previewCameraIds.indexOfFirst { it == null }
                         .let { if (it >= 0) it else channelIndex.coerceAtMost(2) }
@@ -356,6 +385,7 @@ class MainActivity : AppCompatActivity() {
                         previewChannelIndexes[slot] = 0
                     }
                 }
+                updatePreviewGridLayout()
                 store.save(cameras)
                 savePreviewBindings()
                 renderCameras()
@@ -466,7 +496,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun autoAssignCameraChannels(camera: CameraItem) {
-        val channels = camera.playableChannels().take(3)
+        val channels = camera.playableChannels()
         // Keep this camera's existing slot positions; never evict another device.
         val alreadyAssigned = previewCameraIds.indices.filter { previewCameraIds[it] == camera.id }
         val assignedIndexes = alreadyAssigned.map { previewChannelIndexes[it] }.toMutableSet()
@@ -496,6 +526,7 @@ class MainActivity : AppCompatActivity() {
             added++
         }
         savePreviewBindings()
+        updatePreviewGridLayout()
         val visibleForCamera = previewCameraIds.count { it == camera.id }
         val message = if (pending.size > added) {
             "${camera.name}：已分配 $visibleForCamera 路，另外 ${pending.size - added} 路因预览窗口已满未分配"
@@ -506,18 +537,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun savePreviewBindings() {
-        store.savePreviewSlots((0..2).map { slot ->
+        store.savePreviewSlots(previewCameraIds.indices.map { slot ->
             previewCameraIds[slot]?.let { "${it}::${previewChannelIndexes[slot]}" }
         })
     }
 
     private fun playInSlot(camera: CameraItem, slot: Int, channelIndex: Int = 0) {
+        while (previewCameraIds.size <= slot) previewCameraIds.add(null)
+        while (previewChannelIndexes.size <= slot) previewChannelIndexes.add(0)
+        ensurePreviewSlot(slot)
         val channels = camera.playableChannels()
         val safeIndex = channelIndex.coerceIn(0, channels.lastIndex)
         val channel = channels[safeIndex]
         previewCameraIds[slot] = camera.id
         previewChannelIndexes[slot] = safeIndex
         previewViews[slot].visibility = View.VISIBLE
+        updatePreviewGridLayout()
         savePreviewBindings()
         previewPlayers[slot]?.release()
         previewPlayers[slot] = ExoPlayer.Builder(this).build().also { exo ->
