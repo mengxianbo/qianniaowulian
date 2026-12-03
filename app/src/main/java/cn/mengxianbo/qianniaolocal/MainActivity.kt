@@ -317,7 +317,8 @@ class MainActivity : AppCompatActivity() {
             })
             row.addView(titleRow)
             row.addView(TextView(this).apply {
-                text = camera.host; textSize = 12f; setTextColor(muted); setPadding(0, dp(4), 0, dp(8))
+                text = if (camera.deviceId.isBlank()) camera.host else "${camera.host}  ·  ID: ${camera.deviceId}"
+                textSize = 12f; setTextColor(muted); setPadding(0, dp(4), 0, dp(8))
             })
             val slots = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             (0..2).forEach { slot ->
