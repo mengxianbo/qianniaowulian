@@ -147,3 +147,8 @@ Phone-number sharing opens the user's SMS application with a prefilled message; 
 - Each detected source gets its own RTSP URI and is saved under the paired camera record. Up to three detected views are automatically assigned to the three preview panes; the selected channel index is persisted and restored.
 - Devices that do not expose ONVIF VideoSource tokens are conservatively treated as one view. A proprietary multi-lens camera may require its documented local API or protocol support; the app cannot infer hidden channels from an arbitrary single RTSP URL.
 - The preview grid hides unused panes. Detection depends on the camera exposing distinct sources through ONVIF and on the camera firmware permitting RTSP access to each source.
+
+
+## Multiple camera devices and mixed live preview
+
+The encrypted local camera store supports multiple independently paired camera devices. Each device retains its own identity, host, RTSP endpoint, and detected ONVIF channels. The three live-preview slots are shared across all paired devices, so a user can display channels from different devices together (for example, two channels from camera A and one from camera B). Auto-assignment preserves slots already occupied by other devices and fills only free slots; it does not silently replace another camera. If all three slots are occupied, additional channels remain saved in the device list and can be selected after a slot is freed. Device records and slot-to-device/channel bindings persist locally across app restarts.
