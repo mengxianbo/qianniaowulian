@@ -447,16 +447,44 @@ class MainActivity : AppCompatActivity() {
 
     private fun sharePayload(camera: CameraItem): String = JSONObject()
         .put("app", "qianniao-lite").put("version", 1)
-        .put("name", camera.name).put("host", camera.host).put("rtsp", camera.rtspUrl).toString()
+        .put("name", camera.name).put("host", camera.host)
+        .put("deviceId", camera.deviceId).put("rtsp", camera.rtspUrl).toString()
 
     private fun confirmShare(camera: CameraItem) {
         AlertDialog.Builder(this).setTitle("分享摄像头连接")
             .setMessage("分享内容包含 RTSP 地址；如果地址内含用户名和密码，接收者也会获得这些凭据。请只分享给可信任的人。分享不经过千鸟物联云。")
             .setPositiveButton("继续") { _, _ ->
                 AlertDialog.Builder(this).setTitle("选择分享方式")
-                    .setItems(arrayOf("手机分享（短信、通讯录、微信等）", "生成微信可发送的连接二维码")) { _, which ->
-                        if (which == 0) shareConnectionText(camera) else showConnectionQr(camera)
+                    .setItems(arrayOf("手机号短信分享", "微信二维码分享", "系统分享（微信、短信等应用）")) { _, which ->
+                        when (which) {
+                            0 -> shareToPhoneNumber(camera)
+                            1 -> showConnectionQr(camera)
+                            else -> shareConnectionText(camera)
+                        }
                     }.show()
+            }.setNegativeButton("取消", null).show()
+    }
+
+    private fun shareToPhoneNumber(camera: CameraItem) {
+        val phone = EditText(this).apply {
+            hint = "输入接收方手机号"
+            inputType = android.text.InputType.TYPE_CLASS_PHONE
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(this).setTitle("通过手机号分享")
+            .setMessage("将打开系统短信编辑界面，由你确认并发送。")
+            .setView(phone)
+            .setPositiveButton("打开短信") { _, _ ->
+                val number = phone.text.toString().trim()
+                if (number.isBlank()) {
+                    Toast.makeText(this, "请填写手机号", Toast.LENGTH_SHORT).show()
+                } else {
+                    val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number")).apply {
+                        putExtra("sms_body", "千鸟物联 Lite 摄像头连接配置：\n" + sharePayload(camera))
+                    }
+                    try { startActivity(intent) }
+                    catch (_: Exception) { Toast.makeText(this, "设备没有可用的短信应用", Toast.LENGTH_LONG).show() }
+                }
             }.setNegativeButton("取消", null).show()
     }
 
