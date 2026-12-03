@@ -329,7 +329,18 @@ class MainActivity : AppCompatActivity() {
             actions.addView(secondaryButton("分享连接") { confirmShare(camera) },
                 LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(4) })
             actions.addView(secondaryButton("删除") {
-                cameras.removeAll { it.id == camera.id }; store.save(cameras); renderCameras()
+                cameras.removeAll { it.id == camera.id }
+                previewCameraIds.indices.forEach { slot ->
+                    if (previewCameraIds[slot] == camera.id) {
+                        previewCameraIds[slot] = null
+                        previewPlayers[slot]?.release()
+                        previewPlayers[slot] = null
+                        previewViews[slot].player = null
+                    }
+                }
+                store.save(cameras)
+                store.savePreviewSlots(previewCameraIds)
+                renderCameras()
             }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginStart = dp(4) })
             row.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
             list.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
