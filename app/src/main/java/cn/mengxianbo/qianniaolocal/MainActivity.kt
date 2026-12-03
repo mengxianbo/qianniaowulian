@@ -325,7 +325,7 @@ class MainActivity : AppCompatActivity() {
                 Thread {
                     try {
                         val stream = OnvifClient.getStreamUri(endpoint, user, pass)
-                        val playbackUri = if (user.isNotBlank() && !stream.rtspUri.substringAfter("://").substringBefore("@").contains(":")) {
+                        val playbackUri = if (user.isNotBlank() && URI(stream.rtspUri).userInfo == null) {
                             val encodedUser = java.net.URLEncoder.encode(user, "UTF-8")
                             val encodedPass = java.net.URLEncoder.encode(pass, "UTF-8")
                             stream.rtspUri.replace("://", "://$encodedUser:$encodedPass@")
